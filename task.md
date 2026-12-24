@@ -29,6 +29,6 @@
 - [x] **Milestone 4：GLB 熱插拔介面與效能壓測**
   - [x] 實作 `AssetManager`（本地 Draco `public/draco/`、Meshopt、右手骨點武器掛接、程式化備援）
   - [x] Draw Calls / DPR / 貼圖快取與資源釋放檢查
-- [ ] **Milestone 5：文件與部署收尾**
-  - [ ] 補齊完整 `README.md`（部署教學與 GLB 替換規範）
-  - [ ] 視使用者確認推送至 GitHub 並啟用 GitHub Pages
+- [x] **Milestone 5：文件與部署收尾**
+  - [x] 補齊完整 `README.md`（部署教學、多人連線實測與 GLB 替換規範）
+  - [x] 確認 GitHub Pages 自動部署上線（`https://superbalabah.github.io/animal-meme-fps/`）
