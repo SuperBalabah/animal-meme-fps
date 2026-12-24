@@ -3,6 +3,7 @@ import { CHARACTERS, CharacterId } from '../data/characters';
 import { StatusEffectType, WEAPONS } from '../data/weapons';
 import { AssetManager, LoadedCharacterGLB } from '../engine/AssetManager';
 import { createPlayerBody, PhysicsBody, PhysicsWorld } from '../engine/Physics';
+import type { BotSync } from '../net/NetworkManager';
 import { buildCharacterRig, CharacterRig } from './CharacterFactory';
 import { buildWeaponViewModel, CombatTarget, WeaponSystem } from './WeaponFactory';
 
@@ -359,6 +360,113 @@ export class BotManager {
             distScale * 0.65
           );
         }
+      }
+    }
+  }
+
+  public exportBotStates(): BotSync[] {
+    return this.bots.map((b) => ({
+      id: b.id,
+      c: b.charId,
+      n: b.name,
+      w: b.weaponIdx,
+      p: [Number(b.body.pos.x.toFixed(2)), Number(b.body.pos.y.toFixed(2)), Number(b.body.pos.z.toFixed(2))],
+      y: Number(b.yaw.toFixed(2)),
+      hp: Math.round(b.hp),
+      al: b.alive,
+    }));
+  }
+
+  /** Mirrors Host's bots smoothly on non-host multiplayer clients. */
+  public applyNetworkBots(list: BotSync[], dt: number): void {
+    const keepIds = new Set(list.map((b) => b.id));
+    for (let i = this.bots.length - 1; i >= 0; i--) {
+      const bot = this.bots[i];
+      if (!keepIds.has(bot.id)) {
+        if (bot.gun.parent && bot.gun.parent !== bot.rig.rightArm) {
+          bot.gun.parent.remove(bot.gun);
+          bot.rig.rightArm.add(bot.gun);
+        }
+        bot.glbVisual?.dispose();
+        this.scene.remove(bot.rig.root);
+        bot.rig.dispose();
+        this.bots.splice(i, 1);
+      }
+    }
+
+    const smooth = Math.min(1, dt * 12);
+    for (const s of list) {
+      let bot = this.bots.find((b) => b.id === s.id);
+      if (!bot) {
+        const spawn = new THREE.Vector3(s.p[0], s.p[1], s.p[2]);
+        const body = createPlayerBody(spawn);
+        const rig = buildCharacterRig(s.c, s.n, true);
+        const weaponIdx = Math.max(0, Math.min(WEAPONS.length - 1, s.w));
+        const gun = buildWeaponViewModel(WEAPONS[weaponIdx].id);
+        gun.scale.setScalar(0.85);
+        gun.position.set(0.02, -0.34, 0.06);
+        gun.rotation.x = -Math.PI / 2;
+        rig.rightArm.add(gun);
+        rig.root.position.copy(spawn);
+        this.scene.add(rig.root);
+        bot = {
+          id: s.id,
+          name: s.n,
+          charId: s.c,
+          weaponIdx,
+          body,
+          rig,
+          gun,
+          glbVisual: null,
+          hp: s.hp,
+          maxHp: 100,
+          alive: s.al,
+          respawnTimer: 0,
+          flashTimer: 0,
+          slowTimer: 0,
+          jitterTimer: 0,
+          waypoint: spawn.clone(),
+          waypointTimer: 2,
+          fireCooldown: 2,
+          strafeSign: 1,
+          strafeTimer: 2,
+          stuckTimer: 0,
+          lastPos: spawn.clone(),
+          phaseSeed: Math.random() * Math.PI * 2,
+          lastAttackerId: '',
+          lastAttackerName: '',
+          yaw: s.y,
+        };
+        this.bots.push(bot);
+      }
+
+      if (bot.flashTimer > 0) {
+        bot.flashTimer -= dt;
+        if (bot.flashTimer <= 0) {
+          bot.rig.setFlash(false);
+          bot.glbVisual?.setFlash(false);
+        }
+      }
+
+      const prevX = bot.body.pos.x;
+      const prevZ = bot.body.pos.z;
+      bot.body.pos.x += (s.p[0] - bot.body.pos.x) * smooth;
+      bot.body.pos.y += (s.p[1] - bot.body.pos.y) * smooth;
+      bot.body.pos.z += (s.p[2] - bot.body.pos.z) * smooth;
+      bot.yaw = s.y;
+      bot.hp = s.hp;
+      bot.alive = s.al;
+      bot.rig.root.visible = bot.alive;
+      bot.rig.root.position.copy(bot.body.pos);
+      bot.rig.root.rotation.y = bot.yaw;
+      bot.rig.updateHealthBar(bot.hp, bot.maxHp);
+
+      const moveSpd = Math.hypot(bot.body.pos.x - prevX, bot.body.pos.z - prevZ) / Math.max(dt, 0.001);
+      if (bot.glbVisual) {
+        bot.glbVisual.playClip(moveSpd > 0.8 ? 'run' : 'idle');
+        bot.glbVisual.update(dt);
+      } else {
+        bot.rig.animate(dt, moveSpd, bot.phaseSeed);
       }
     }
   }
