@@ -4,6 +4,7 @@ import {
   addToonOutline,
   disposeOwnedMaterialTextures,
   getFaceDecalTexture,
+  toonMat,
   toyMat,
 } from '../engine/StylizedMaterials';
 
@@ -153,18 +154,16 @@ export function buildCharacterRig(
   rightLeg.position.set(0.17, 0.44, 0);
   bodyPivot.add(leftLeg, rightLeg);
 
-  const bodyMat = toyMat(cfg.bodyColor, {
-    roughness: charId === 'leather_ceo' ? 0.36 : 0.62,
-    metalness: charId === 'leather_ceo' ? 0.16 : 0.04,
-  });
-  const handMat = toyMat(cfg.handColor, { roughness: 0.64 });
-  const sleeveMat = toyMat(cfg.sleeveColor, {
-    roughness: charId === 'leather_ceo' ? 0.36 : 0.65,
-    metalness: charId === 'leather_ceo' ? 0.16 : 0.04,
-  });
-  const accentMat = toyMat(cfg.accentColor, { roughness: 0.52 });
-  const darkMat = toyMat('#21252e', { roughness: 0.58 });
-  const shoeSoleMat = toyMat('#f6f3ee', { roughness: 0.72 });
+  const bodyMat = charId === 'leather_ceo'
+    ? toyMat(cfg.bodyColor, { roughness: 0.34, metalness: 0.22 })
+    : toonMat(cfg.bodyColor);
+  const handMat = toonMat(cfg.handColor);
+  const sleeveMat = charId === 'leather_ceo'
+    ? toyMat(cfg.sleeveColor, { roughness: 0.34, metalness: 0.22 })
+    : toonMat(cfg.sleeveColor);
+  const accentMat = toonMat(cfg.accentColor);
+  const darkMat = toonMat('#21252e');
+  const shoeSoleMat = toonMat('#fff8ee');
 
   // Soft chibi vinyl-toy torso with uniform normal-extruded cel outline (0.016m)
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.29, 0.32, 10, 18), bodyMat);
@@ -447,11 +446,11 @@ export function buildCharacterRig(
   const tag = showHudTag ? createNameplateSprite(displayName ?? cfg.name, cfg.accentColor) : null;
   if (tag) root.add(tag.sprite);
 
-  const flashMaterials: THREE.MeshStandardMaterial[] = [];
+  const flashMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshToonMaterial> = [];
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.userData.isOutline) return;
-    if (mesh.material && mesh.material instanceof THREE.MeshStandardMaterial) {
+    if (mesh.material && (mesh.material instanceof THREE.MeshStandardMaterial || mesh.material instanceof THREE.MeshToonMaterial)) {
       flashMaterials.push(mesh.material);
     }
   });
@@ -510,12 +509,11 @@ export function buildFirstPersonHands(charId: CharacterId): FirstPersonHandsRig 
   const root = new THREE.Group();
   root.name = `FPHands_${charId}`;
 
-  const handMat = toyMat(cfg.handColor, { roughness: 0.6 });
-  const sleeveMat = toyMat(cfg.sleeveColor, {
-    roughness: charId === 'leather_ceo' ? 0.36 : 0.64,
-    metalness: charId === 'leather_ceo' ? 0.16 : 0.04,
-  });
-  const accentMat = toyMat(cfg.accentColor, { roughness: 0.48 });
+  const handMat = toonMat(cfg.handColor);
+  const sleeveMat = charId === 'leather_ceo'
+    ? toyMat(cfg.sleeveColor, { roughness: 0.34, metalness: 0.22 })
+    : toonMat(cfg.sleeveColor);
+  const accentMat = toonMat(cfg.accentColor);
 
   const makeSide = (isRight: boolean): THREE.Group => {
     const g = new THREE.Group();
