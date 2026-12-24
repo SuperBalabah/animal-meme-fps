@@ -29,14 +29,18 @@ export interface FirstPersonHandsRig {
   rightHand: THREE.Group;
 }
 
-function createNameplateSprite(label: string, accent: string): {
+function createNameplateSprite(
+  label: string,
+  accent: string,
+  isTeamColored = false
+): {
   sprite: THREE.Sprite;
   updateHp: (hp: number, maxHp: number) => void;
   dispose: () => void;
 } {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 68;
+  canvas.width = 276;
+  canvas.height = 72;
   const ctx = canvas.getContext('2d')!;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -48,30 +52,40 @@ function createNameplateSprite(label: string, accent: string): {
     if (bucket === lastHp) return;
     lastHp = bucket;
 
-    ctx.clearRect(0, 0, 256, 68);
-    ctx.fillStyle = 'rgba(20, 24, 38, 0.88)';
+    ctx.clearRect(0, 0, 276, 72);
+    // Bold team-tinted pill background for instant 0.1s friend-vs-foe readability!
+    ctx.fillStyle = isTeamColored ? accent : 'rgba(20, 24, 38, 0.9)';
     ctx.beginPath();
-    ctx.roundRect(18, 4, 220, 36, 18);
+    ctx.roundRect(14, 4, 248, 38, 19);
     ctx.fill();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = isTeamColored ? '#ffffff' : accent;
+    ctx.lineWidth = isTeamColored ? 4 : 4;
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 20px "Noto Sans TC", sans-serif';
+    ctx.font = '900 21px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 128, 22);
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(label, 138, 23);
+    ctx.shadowBlur = 0;
 
-    ctx.fillStyle = 'rgba(18, 22, 32, 0.88)';
+    ctx.fillStyle = 'rgba(14, 18, 28, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(42, 46, 172, 13, 7);
+    ctx.roundRect(40, 48, 196, 15, 8);
     ctx.fill();
 
-    ctx.fillStyle = ratio > 0.5 ? '#2ec4b6' : ratio > 0.25 ? '#ffd43b' : '#ff5a5f';
+    ctx.fillStyle = isTeamColored
+      ? accent
+      : ratio > 0.5
+      ? '#2ec4b6'
+      : ratio > 0.25
+      ? '#ffd43b'
+      : '#ff5a5f';
     if (ratio > 0.01) {
       ctx.beginPath();
-      ctx.roundRect(45, 49, Math.max(8, 166 * ratio), 7, 4);
+      ctx.roundRect(43, 51, Math.max(8, 190 * ratio), 9, 5);
       ctx.fill();
     }
     texture.needsUpdate = true;
@@ -81,8 +95,8 @@ function createNameplateSprite(label: string, accent: string): {
 
   const mat = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.42, 0.38, 1);
-  sprite.position.set(0, 2.15, 0);
+  sprite.scale.set(1.56, 0.41, 1);
+  sprite.position.set(0, 2.18, 0);
   sprite.renderOrder = 5;
 
   return {
@@ -191,6 +205,23 @@ export function buildCharacterRig(
   footShadow.rotation.x = -Math.PI / 2;
   footShadow.position.y = 0.022;
   root.add(footShadow);
+
+  // Instant friend-or-foe glowing ground ring when team color is assigned!
+  if (tagAccentOverride) {
+    const teamRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.5, 0.66, 28),
+      new THREE.MeshBasicMaterial({
+        color: tagAccentOverride,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    teamRing.rotation.x = -Math.PI / 2;
+    teamRing.position.y = 0.032;
+    root.add(teamRing);
+  }
 
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
@@ -596,7 +627,9 @@ export function buildCharacterRig(
     addExecutiveGlasses(head, 0.342);
   }
 
-  const tag = showHudTag ? createNameplateSprite(displayName ?? cfg.name, tagAccentOverride ?? cfg.accentColor) : null;
+  const tag = showHudTag
+    ? createNameplateSprite(displayName ?? cfg.name, tagAccentOverride ?? cfg.accentColor, Boolean(tagAccentOverride))
+    : null;
   if (tag) root.add(tag.sprite);
 
   const flashMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshToonMaterial> = [];

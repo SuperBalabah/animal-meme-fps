@@ -79,7 +79,7 @@ export class RemotePlayerManager {
   public setTeam(peerId: string, team: TeamId): void {
     const existing = this.peers.get(peerId);
     if (!existing || existing.team === team) return;
-    this.upsertHello(peerId, { n: existing.name, c: existing.charId, w: existing.weaponIdx }, team);
+    this.upsertHello(peerId, { n: existing.name, c: existing.charId, w: existing.weaponIdx, hp: 0, rdy: false }, team);
   }
 
   private createEntity(peerId: string, hello: HelloPacket, team: TeamId): RemotePlayerEntity {

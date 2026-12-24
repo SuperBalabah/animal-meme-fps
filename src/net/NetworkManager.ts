@@ -4,18 +4,20 @@ import type { StatusEffectType } from '../data/weapons';
 import type { GameMode, SlotKind, TeamId } from '../game/TeamConfig';
 
 export type NetStatus = 'offline' | 'connecting' | 'connected' | 'error';
-export type MatchPhase = 'lobby' | 'playing' | 'result';
+export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'result';
 export type AnimCode = 0 | 1 | 2; // 0 = idle, 1 = run, 2 = jump
 
 export interface HelloPacket {
   n: string;
   c: CharacterId;
   w: number;
+  hp: number; // hostPriority: 0 for room creator, join timestamp ms for joiners!
+  rdy: boolean;
 }
 
 export interface StatePacket {
   p: [number, number, number];
-  r: [number, number]; // [yaw, pitch]
+  r: [number, number];
   w: number;
   a: AnimCode;
   hp: number;
@@ -29,20 +31,23 @@ export interface ShootPacket {
 }
 
 export interface HitPacket {
-  t: string; // targetId (peerId or bot_X)
+  t: string;
   dmg: number;
   kb: [number, number, number];
   fx: StatusEffectType;
   fxMs: number;
   w: number;
-  an: string; // attacker name
+  an: string;
 }
 
 export interface KillPacket {
+  eid: string; // unique event id to prevent duplicate score increments
   v: string;
   vn: string;
+  vt: TeamId;
   a: string;
   an: string;
+  at: TeamId;
   w: number;
   fall: boolean;
 }
@@ -79,15 +84,19 @@ export interface BotSync {
 }
 
 export interface SlotRequestPacket {
-  req: 'move' | 'toggle_ai' | 'cycle_bot' | 'mode';
+  req: 'move' | 'toggle_ai' | 'cycle_bot' | 'mode' | 'ready' | 'balance';
   slot?: number;
   mode?: GameMode;
+  rdy?: boolean;
 }
 
 export interface MatchPacket {
   ph: MatchPhase;
   gm: GameMode;
-  tl: number; // timeLeft seconds
+  tl: number; // remaining match seconds
+  cd: number; // remaining 10s start countdown seconds
+  hid: string; // authoritative host peerId
+  rdy: string[]; // peerIds currently marked Ready
   sc: ScoreSync[];
   bots: BotSync[];
   sl: SlotSync[];
@@ -110,7 +119,7 @@ export interface NetworkCallbacks {
   onRematch?: (senderPeerId: string) => void;
 }
 
-const APP_ID = 'animal-meme-fps-rooftop-v1';
+const APP_ID = 'animal-meme-fps-rooftop-v2';
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateRoomCode(length = 6): string {
@@ -125,15 +134,26 @@ export function sanitizeRoomCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 }
 
+/**
+ * Trystero WebRTC P2P manager with deterministic creator-wins Host election:
+ * - Room creator gets `hostPriority = 0` so joining friends NEVER hijack Host rights!
+ * - Only if the original creator leaves does the earliest-joined member take over.
+ * - Uses dynamic `getLocalHello()` getter so `onPeerJoin` never sends stale profiles.
+ */
 export class NetworkManager {
   public status: NetStatus = 'offline';
   public roomId = '';
   public selfPeerId = '';
+  public hostPriority = 0;
   public isHost = true;
+  public currentHostId = '';
 
   private room: Room | null = null;
   private callbacks: NetworkCallbacks = {};
   private peerIds = new Set<string>();
+  private peerPriorities = new Map<string, number>();
+  private isCreatorFlag = true;
+  private getLocalHelloFn: () => HelloPacket = () => ({ n: '玩家', c: 'sheep', w: 0, hp: 0, rdy: false });
   private lastStateSentMs = 0;
   private relayTimeoutId: number | null = null;
 
@@ -188,13 +208,23 @@ export class NetworkManager {
     return this.room !== null && this.status !== 'offline';
   }
 
+  /** Lowest (hostPriority, peerId) wins Host -> creator (hp=0) stays Host when friends join! */
   private recomputeHost(): void {
     if (!this.selfPeerId) {
-      this.isHost = true;
+      // Never let a joining member temporarily masquerade as Host before getSelf() resolves!
+      this.isHost = this.isCreatorFlag;
+      this.currentHostId = this.isCreatorFlag ? '' : this.currentHostId;
       return;
     }
-    const all = [this.selfPeerId, ...this.peerIds].sort();
-    this.isHost = all[0] === this.selfPeerId;
+    const candidates: Array<{ id: string; hp: number }> = [
+      { id: this.selfPeerId, hp: this.hostPriority },
+    ];
+    for (const pid of this.peerIds) {
+      candidates.push({ id: pid, hp: this.peerPriorities.get(pid) ?? Number.MAX_SAFE_INTEGER });
+    }
+    candidates.sort((a, b) => (a.hp !== b.hp ? a.hp - b.hp : a.id.localeCompare(b.id)));
+    this.currentHostId = candidates[0].id;
+    this.isHost = this.currentHostId === this.selfPeerId;
   }
 
   private emitStatus(next: NetStatus, message?: string): void {
@@ -203,13 +233,21 @@ export class NetworkManager {
     this.callbacks.onStatusChange?.(this.status, this.roomId, this.peerIds.size, this.isHost, message);
   }
 
-  public async join(rawRoomCode: string, localHello: HelloPacket): Promise<boolean> {
+  public async join(
+    rawRoomCode: string,
+    getLocalHello: () => HelloPacket,
+    isCreator: boolean
+  ): Promise<boolean> {
     const code = sanitizeRoomCode(rawRoomCode) || generateRoomCode();
     await this.leave();
 
     this.roomId = code;
+    this.isCreatorFlag = isCreator;
+    this.hostPriority = isCreator ? 0 : Date.now();
+    this.isHost = isCreator;
+    this.getLocalHelloFn = getLocalHello;
     NetworkManager.setRoomInUrl(code);
-    this.emitStatus('connecting', '正在透過 WebRTC Relay 連線…');
+    this.emitStatus('connecting', isCreator ? '正在建立房間…' : '正在加入房間…');
 
     try {
       const room = joinRoom({ appId: APP_ID }, code);
@@ -236,6 +274,9 @@ export class NetworkManager {
       hello.onMessage((data, ctx) => {
         if (ctx.peerId === this.selfPeerId) return;
         this.peerIds.add(ctx.peerId);
+        if (typeof data.hp === 'number') {
+          this.peerPriorities.set(ctx.peerId, data.hp);
+        }
         this.recomputeHost();
         this.callbacks.onPeerHello?.(ctx.peerId, data);
         this.emitStatus('connected');
@@ -263,6 +304,13 @@ export class NetworkManager {
 
       match.onMessage((data, ctx) => {
         if (ctx.peerId === this.selfPeerId) return;
+        // Ignore stale/rogue match packets from non-host peers when an authoritative host is known.
+        if (data.hid && this.currentHostId && data.hid !== this.currentHostId && this.peerIds.has(this.currentHostId)) {
+          return;
+        }
+        if (data.hid && data.hid === ctx.peerId && !this.isHost) {
+          this.currentHostId = data.hid;
+        }
         this.callbacks.onMatchSync?.(ctx.peerId, data);
       });
 
@@ -278,13 +326,14 @@ export class NetworkManager {
 
       room.onPeerJoin((ctx) => {
         this.peerIds.add(ctx.peerId);
+        // Send LATEST profile immediately (zero stale closure!)
+        void this.helloSend?.(this.getLocalHelloFn()).catch(() => {});
         this.emitStatus('connected');
-        // Send our current profile to the newly joined peer
-        void this.helloSend?.(localHello).catch(() => {});
       });
 
       room.onPeerLeave((ctx) => {
         this.peerIds.delete(ctx.peerId);
+        this.peerPriorities.delete(ctx.peerId);
         this.callbacks.onPeerLeave?.(ctx.peerId);
         this.emitStatus('connected');
       });
@@ -295,10 +344,9 @@ export class NetworkManager {
         }
       });
 
-      // Fallback hint if signaling takes > 6 seconds without error
       this.relayTimeoutId = window.setTimeout(() => {
         if (this.status === 'connecting') {
-          this.emitStatus('connected', '已建立房間，等待朋友加入…');
+          this.emitStatus('connected', isCreator ? '已建立房間，等待朋友加入…' : '已連入房間，等待房主同步…');
         }
       }, 6000);
 
@@ -315,7 +363,7 @@ export class NetworkManager {
       }
 
       this.emitStatus('connected', existingPeers.length > 0 ? undefined : '等待朋友透過邀請連結加入…');
-      await this.helloSend?.(localHello).catch(() => {});
+      await this.helloSend?.(this.getLocalHelloFn()).catch(() => {});
       return true;
     } catch {
       this.emitStatus('error', '連線建立失敗，已切換回單機模式');
@@ -328,7 +376,6 @@ export class NetworkManager {
     void this.helloSend?.(data).catch(() => {});
   }
 
-  /** Throttled 20Hz local player transform broadcast. */
   public sendStateThrottled(nowMs: number, data: StatePacket): void {
     if (!this.isOnline() || this.peerIds.size === 0) return;
     if (nowMs - this.lastStateSentMs < 50) return;
@@ -382,8 +429,11 @@ export class NetworkManager {
     this.slotReqSend = null;
     this.rematchSend = null;
     this.peerIds.clear();
+    this.peerPriorities.clear();
     this.selfPeerId = '';
     this.roomId = '';
+    this.currentHostId = '';
+    this.isCreatorFlag = true;
     this.isHost = true;
 
     if (prev) {
