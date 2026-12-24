@@ -172,7 +172,8 @@ function addExecutiveGlasses(head: THREE.Group, zFront: number): void {
 export function buildCharacterRig(
   charId: CharacterId,
   displayName?: string,
-  showHudTag = true
+  showHudTag = true,
+  tagAccentOverride?: string
 ): CharacterRig {
   const cfg = getCharacterById(charId);
   const root = new THREE.Group();
@@ -595,7 +596,7 @@ export function buildCharacterRig(
     addExecutiveGlasses(head, 0.342);
   }
 
-  const tag = showHudTag ? createNameplateSprite(displayName ?? cfg.name, cfg.accentColor) : null;
+  const tag = showHudTag ? createNameplateSprite(displayName ?? cfg.name, tagAccentOverride ?? cfg.accentColor) : null;
   if (tag) root.add(tag.sprite);
 
   const flashMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshToonMaterial> = [];

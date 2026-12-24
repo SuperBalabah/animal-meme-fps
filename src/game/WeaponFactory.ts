@@ -11,10 +11,12 @@ import {
   toyMat,
 } from '../engine/StylizedMaterials';
 import { buildFirstPersonHands } from './CharacterFactory';
+import type { TeamId } from './TeamConfig';
 
 export interface CombatTarget {
   id: string;
   name: string;
+  team?: TeamId;
   pos: THREE.Vector3; // feet position
   radius: number;
   height: number;
@@ -44,6 +46,7 @@ interface ActiveProjectile {
   life: number;
   attackerId: string;
   attackerName: string;
+  attackerTeam: TeamId;
   weapon: WeaponConfig;
 }
 
@@ -56,6 +59,7 @@ interface CoffeePuddle {
   life: number;
   attackerId: string;
   attackerName: string;
+  attackerTeam: TeamId;
   weapon: WeaponConfig;
   tickTimer: number;
 }
@@ -525,7 +529,8 @@ export class WeaponSystem {
     attackerId: string,
     attackerName: string,
     targets: CombatTarget[],
-    touchAimAssist: boolean
+    touchAimAssist: boolean,
+    attackerTeam: TeamId = 'none'
   ): boolean {
     if (this.isReloading || this.cooldownTimer > 0) return false;
     const w = this.getCurrentWeapon();
@@ -565,7 +570,8 @@ export class WeaponSystem {
       targets,
       touchAimAssist ? 1.25 : 1.0,
       1.0,
-      muzzleWorld
+      muzzleWorld,
+      attackerTeam
     );
 
     if (this.ammo[this.currentWeaponIdx] <= 0) {
@@ -583,7 +589,8 @@ export class WeaponSystem {
     targets: CombatTarget[],
     hitboxScale = 1.0,
     sfxDistanceScale = 1.0,
-    tracerStartOverride?: THREE.Vector3
+    tracerStartOverride?: THREE.Vector3,
+    attackerTeam: TeamId = 'none'
   ): void {
     this.audio.playWeaponFire(weapon.sfxType, sfxDistanceScale);
 
@@ -605,7 +612,8 @@ export class WeaponSystem {
           weapon,
           targets,
           hitboxScale,
-          tracerStartOverride
+          tracerStartOverride,
+          attackerTeam
         );
       }
       if (weapon.id === 'megaphone_shotgun') {
@@ -641,6 +649,7 @@ export class WeaponSystem {
         life: 3.5,
         attackerId,
         attackerName,
+        attackerTeam,
         weapon,
       });
     }
@@ -659,6 +668,10 @@ export class WeaponSystem {
     return best;
   }
 
+  private isSameTeam(attackerTeam: TeamId, targetTeam?: TeamId): boolean {
+    return attackerTeam !== 'none' && targetTeam === attackerTeam;
+  }
+
   private resolveHitscanRay(
     attackerId: string,
     attackerName: string,
@@ -667,7 +680,8 @@ export class WeaponSystem {
     weapon: WeaponConfig,
     targets: CombatTarget[],
     hitboxScale: number,
-    tracerStartOverride?: THREE.Vector3
+    tracerStartOverride?: THREE.Vector3,
+    attackerTeam: TeamId = 'none'
   ): void {
     const maxDist = weapon.id === 'megaphone_shotgun' ? 20 : 65;
     const worldHit = this.findClosestWorldHit(origin, dir, maxDist);
@@ -677,6 +691,7 @@ export class WeaponSystem {
     let bestTargetT = bestWorldT;
     for (const target of targets) {
       if (!target.alive || target.id === attackerId) continue;
+      if (this.isSameTeam(attackerTeam, target.team)) continue;
       const hr = target.radius * hitboxScale;
       const box: AABB = {
         minX: target.pos.x - hr,
@@ -888,6 +903,7 @@ export class WeaponSystem {
         life: 5.0,
         attackerId: proj.attackerId,
         attackerName: proj.attackerName,
+        attackerTeam: proj.attackerTeam,
         weapon: proj.weapon,
         tickTimer: 0.2,
       });
@@ -915,6 +931,7 @@ export class WeaponSystem {
         continue;
       }
       if (target.id === proj.attackerId) continue;
+      if (this.isSameTeam(proj.attackerTeam, target.team)) continue;
 
       const center = this.tmpVec.set(target.pos.x, target.pos.y + target.height * 0.5, target.pos.z);
       const dist = center.distanceTo(pos);
@@ -998,6 +1015,7 @@ export class WeaponSystem {
       const targetMaxT = worldHit ? worldHit.t : stepDist;
       for (const target of targets) {
         if (!target.alive || target.id === p.attackerId) continue;
+        if (this.isSameTeam(p.attackerTeam, target.team)) continue;
         const r = target.radius * hitboxMult + 0.16;
         const box: AABB = {
           minX: target.pos.x - r,
@@ -1070,6 +1088,7 @@ export class WeaponSystem {
         pud.tickTimer = 0.65;
         for (const t of targets) {
           if (!t.alive) continue;
+          if (t.id !== pud.attackerId && this.isSameTeam(pud.attackerTeam, t.team)) continue;
           const dx = t.pos.x - pud.pos.x;
           const dz = t.pos.z - pud.pos.z;
           const dy = Math.abs(t.pos.y - pud.pos.y);

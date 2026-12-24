@@ -1,6 +1,7 @@
 import { joinRoom, type Room } from 'trystero';
 import type { CharacterId } from '../data/characters';
 import type { StatusEffectType } from '../data/weapons';
+import type { GameMode, SlotKind, TeamId } from '../game/TeamConfig';
 
 export type NetStatus = 'offline' | 'connecting' | 'connected' | 'error';
 export type MatchPhase = 'lobby' | 'playing' | 'result';
@@ -51,14 +52,25 @@ export interface ScoreSync {
   n: string;
   c: CharacterId;
   b: boolean;
+  tm: TeamId;
   k: number;
   d: number;
+}
+
+export interface SlotSync {
+  i: number;
+  t: 'red' | 'blue';
+  k: SlotKind;
+  o: string | null;
+  n: string;
+  c: CharacterId;
 }
 
 export interface BotSync {
   id: string;
   c: CharacterId;
   n: string;
+  tm: TeamId;
   w: number;
   p: [number, number, number];
   y: number;
@@ -66,11 +78,19 @@ export interface BotSync {
   al: boolean;
 }
 
+export interface SlotRequestPacket {
+  req: 'move' | 'toggle_ai' | 'cycle_bot' | 'mode';
+  slot?: number;
+  mode?: GameMode;
+}
+
 export interface MatchPacket {
   ph: MatchPhase;
+  gm: GameMode;
   tl: number; // timeLeft seconds
   sc: ScoreSync[];
   bots: BotSync[];
+  sl: SlotSync[];
 }
 
 export interface RematchPacket {
@@ -86,6 +106,7 @@ export interface NetworkCallbacks {
   onPeerHit?: (senderPeerId: string, data: HitPacket) => void;
   onPeerKill?: (senderPeerId: string, data: KillPacket) => void;
   onMatchSync?: (senderPeerId: string, data: MatchPacket) => void;
+  onSlotRequest?: (senderPeerId: string, data: SlotRequestPacket) => void;
   onRematch?: (senderPeerId: string) => void;
 }
 
@@ -122,6 +143,7 @@ export class NetworkManager {
   private hitSend: ((data: HitPacket) => Promise<void>) | null = null;
   private killSend: ((data: KillPacket) => Promise<void>) | null = null;
   private matchSend: ((data: MatchPacket) => Promise<void>) | null = null;
+  private slotReqSend: ((data: SlotRequestPacket) => Promise<void>) | null = null;
   private rematchSend: ((data: RematchPacket) => Promise<void>) | null = null;
 
   public static getRoomFromUrl(): string {
@@ -199,6 +221,7 @@ export class NetworkManager {
       const hit = room.makeAction<HitPacket>('hit');
       const kill = room.makeAction<KillPacket>('kill');
       const match = room.makeAction<MatchPacket>('match');
+      const slotReq = room.makeAction<SlotRequestPacket>('slotreq');
       const rematch = room.makeAction<RematchPacket>('rematch');
 
       this.helloSend = (d) => hello.send(d);
@@ -207,6 +230,7 @@ export class NetworkManager {
       this.hitSend = (d) => hit.send(d);
       this.killSend = (d) => kill.send(d);
       this.matchSend = (d) => match.send(d);
+      this.slotReqSend = (d) => slotReq.send(d);
       this.rematchSend = (d) => rematch.send(d);
 
       hello.onMessage((data, ctx) => {
@@ -240,6 +264,11 @@ export class NetworkManager {
       match.onMessage((data, ctx) => {
         if (ctx.peerId === this.selfPeerId) return;
         this.callbacks.onMatchSync?.(ctx.peerId, data);
+      });
+
+      slotReq.onMessage((data, ctx) => {
+        if (ctx.peerId === this.selfPeerId) return;
+        this.callbacks.onSlotRequest?.(ctx.peerId, data);
       });
 
       rematch.onMessage((_data, ctx) => {
@@ -327,6 +356,11 @@ export class NetworkManager {
     void this.matchSend?.(data).catch(() => {});
   }
 
+  public sendSlotRequest(data: SlotRequestPacket): void {
+    if (!this.isOnline() || this.peerIds.size === 0) return;
+    void this.slotReqSend?.(data).catch(() => {});
+  }
+
   public sendRematch(): void {
     if (!this.isOnline() || this.peerIds.size === 0) return;
     void this.rematchSend?.({ ts: Date.now() }).catch(() => {});
@@ -345,6 +379,7 @@ export class NetworkManager {
     this.hitSend = null;
     this.killSend = null;
     this.matchSend = null;
+    this.slotReqSend = null;
     this.rematchSend = null;
     this.peerIds.clear();
     this.selfPeerId = '';

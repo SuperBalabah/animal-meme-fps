@@ -1,14 +1,17 @@
 import * as THREE from 'three';
-import { CHARACTERS, CharacterId } from '../data/characters';
+import { getCharacterById, type CharacterId } from '../data/characters';
 import { StatusEffectType, WEAPONS } from '../data/weapons';
 import { AssetManager, LoadedCharacterGLB } from '../engine/AssetManager';
 import { createPlayerBody, PhysicsBody, PhysicsWorld } from '../engine/Physics';
 import type { BotSync } from '../net/NetworkManager';
 import { buildCharacterRig, CharacterRig } from './CharacterFactory';
+import { getTeamColor, getTeamLabel, type GameMode, type LobbySlot, type TeamId } from './TeamConfig';
 import { buildWeaponViewModel, CombatTarget, WeaponSystem } from './WeaponFactory';
 
 export interface BotEntity {
   id: string;
+  slotIndex: number;
+  team: TeamId;
   name: string;
   charId: CharacterId;
   weaponIdx: number;
@@ -68,19 +71,36 @@ export class BotManager {
     this.assets = assets ?? null;
   }
 
-  public spawnBots(count: number, excludeCharId: CharacterId, spawnPoints: THREE.Vector3[]): void {
+  /** Spawns AI bots exactly matching every `kind === 'ai'` slot in the 6-slot lobby! */
+  public spawnFromSlots(
+    slots: LobbySlot[],
+    gameMode: GameMode,
+    spawnPoints: THREE.Vector3[]
+  ): void {
     this.clear();
-    const pool = CHARACTERS.filter((c) => c.id !== excludeCharId);
-    const total = Math.max(0, Math.min(5, count));
+    const redSpawns = [spawnPoints[0], spawnPoints[2], spawnPoints[4]].filter(Boolean);
+    const blueSpawns = [spawnPoints[1], spawnPoints[3], spawnPoints[5]].filter(Boolean);
 
-    for (let i = 0; i < total; i++) {
-      const char = pool[i % pool.length];
-      const spawn = spawnPoints[(i + 1) % spawnPoints.length].clone();
+    let aiCounter = 0;
+    for (const slot of slots) {
+      if (slot.kind !== 'ai') continue;
+      const char = getCharacterById(slot.charId);
+      const team: TeamId = gameMode === 'team' ? slot.team : 'none';
+      const localIdx = slot.index % 3;
+      const spawn = (
+        team === 'red'
+          ? redSpawns[localIdx % redSpawns.length]
+          : team === 'blue'
+          ? blueSpawns[localIdx % blueSpawns.length]
+          : spawnPoints[slot.index % spawnPoints.length]
+      ).clone();
+
       const body = createPlayerBody(spawn);
-      const rig = buildCharacterRig(char.id, char.name, true);
+      const label = gameMode === 'team' ? `[${getTeamLabel(team)[0]}] ${char.name}` : char.name;
+      const rig = buildCharacterRig(char.id, label, true, getTeamColor(team));
       rig.root.position.copy(spawn);
 
-      const weaponIdx = i % WEAPONS.length;
+      const weaponIdx = aiCounter % WEAPONS.length;
       const gun = buildWeaponViewModel(WEAPONS[weaponIdx].id);
       gun.scale.setScalar(0.85);
       gun.position.set(0.02, -0.34, 0.06);
@@ -89,8 +109,10 @@ export class BotManager {
 
       this.scene.add(rig.root);
       const botEntity: BotEntity = {
-        id: `bot_${i}`,
-        name: char.name,
+        id: `bot_${slot.index}`,
+        slotIndex: slot.index,
+        team,
+        name: label,
         charId: char.id,
         weaponIdx,
         body,
@@ -104,21 +126,21 @@ export class BotManager {
         flashTimer: 0,
         slowTimer: 0,
         jitterTimer: 0,
-        waypoint: WAYPOINTS[i % WAYPOINTS.length].clone(),
+        waypoint: WAYPOINTS[(slot.index + aiCounter) % WAYPOINTS.length].clone(),
         waypointTimer: 2 + Math.random() * 3,
         fireCooldown: 1.4 + Math.random() * 1.8,
         strafeSign: Math.random() > 0.5 ? 1 : -1,
         strafeTimer: 1.5 + Math.random() * 2,
         stuckTimer: 0,
         lastPos: spawn.clone(),
-        phaseSeed: i * 1.7,
+        phaseSeed: aiCounter * 1.7,
         lastAttackerId: '',
         lastAttackerName: '',
         yaw: 0,
       };
+      aiCounter += 1;
       this.bots.push(botEntity);
 
-      // Hot-swap to external GLB + Mixamo Idle/Run/Jump animations while preserving 3rd-person weapon!
       if (this.assets) {
         this.assets
           .tryInstantiateCharacter(char.id, 1.7, char.rotationOffsetY ?? 0)
@@ -130,24 +152,18 @@ export class BotManager {
             botEntity.glbVisual = glb;
             botEntity.rig.bodyPivot.visible = false;
             botEntity.rig.root.add(glb.root);
-
-            // Reparent bot's weapon onto the GLB right-hand bone or fallback right-side anchor
             botEntity.gun.parent?.remove(botEntity.gun);
             if (glb.hasBoneAnchor) {
-              // Counteract bone hierarchy scaling so weapon stays crisp real-world size
               glb.root.updateMatrixWorld(true);
               const worldScale = new THREE.Vector3();
               glb.rightHandAnchor.getWorldScale(worldScale);
               const inv = worldScale.y > 0.001 ? 0.85 / worldScale.y : 0.85;
               botEntity.gun.scale.setScalar(inv);
-              botEntity.gun.position.set(0, 0, 0);
-              botEntity.gun.rotation.set(0, Math.PI, 0);
             } else {
               botEntity.gun.scale.setScalar(0.85);
-              botEntity.gun.position.set(0, 0, 0);
-              // Weapon model barrels point along -Z; rotate PI so muzzle aims forward (+Z)
-              botEntity.gun.rotation.set(0, Math.PI, 0);
             }
+            botEntity.gun.position.set(0, 0, 0);
+            botEntity.gun.rotation.set(0, Math.PI, 0);
             glb.rightHandAnchor.add(botEntity.gun);
           });
       }
@@ -158,6 +174,7 @@ export class BotManager {
     return this.bots.map((b) => ({
       id: b.id,
       name: b.name,
+      team: b.team,
       pos: b.body.pos,
       radius: 0.48,
       height: 1.72,
@@ -204,13 +221,13 @@ export class BotManager {
 
   public update(
     dt: number,
-    playerTarget: CombatTarget,
+    allCombatTargets: CombatTarget[],
     weaponSystem: WeaponSystem,
     onBotFallDeath: (bot: BotEntity) => void
   ): void {
-    const allTargets: CombatTarget[] = [playerTarget, ...this.getTargets()];
-    const activePositions: THREE.Vector3[] = playerTarget.alive ? [playerTarget.pos.clone()] : [];
-    for (const b of this.bots) if (b.alive) activePositions.push(b.body.pos.clone());
+    const activePositions: THREE.Vector3[] = allCombatTargets
+      .filter((t) => t.alive)
+      .map((t) => t.pos.clone());
 
     for (const bot of this.bots) {
       if (!bot.alive) {
@@ -258,9 +275,18 @@ export class BotManager {
         bot.waypointTimer = 3.5 + Math.random() * 3.5;
       }
 
-      // Focus player if alive, else nearest bot
-      let focus: CombatTarget | null = playerTarget.alive ? playerTarget : null;
-      let focusDist = focus ? focus.pos.distanceTo(bot.body.pos) : Infinity;
+      // Focus nearest living ENEMY (ignores teammates in team mode!)
+      let focus: CombatTarget | null = null;
+      let focusDist = Infinity;
+      for (const candidate of allCombatTargets) {
+        if (!candidate.alive || candidate.id === bot.id) continue;
+        if (bot.team !== 'none' && candidate.team === bot.team) continue;
+        const d = candidate.pos.distanceTo(bot.body.pos);
+        if (d < focusDist) {
+          focusDist = d;
+          focus = candidate;
+        }
+      }
 
       const desiredSpeedMult =
         (bot.slowTimer > 0 ? 0.65 : 1.0) * (bot.jitterTimer > 0 ? 1.25 : 1.0) * 0.72;
@@ -355,9 +381,11 @@ export class BotManager {
             origin,
             dir,
             weapon,
-            allTargets,
+            allCombatTargets,
             1.0,
-            distScale * 0.65
+            distScale * 0.65,
+            undefined,
+            bot.team
           );
         }
       }
@@ -369,6 +397,7 @@ export class BotManager {
       id: b.id,
       c: b.charId,
       n: b.name,
+      tm: b.team,
       w: b.weaponIdx,
       p: [Number(b.body.pos.x.toFixed(2)), Number(b.body.pos.y.toFixed(2)), Number(b.body.pos.z.toFixed(2))],
       y: Number(b.yaw.toFixed(2)),
@@ -400,7 +429,7 @@ export class BotManager {
       if (!bot) {
         const spawn = new THREE.Vector3(s.p[0], s.p[1], s.p[2]);
         const body = createPlayerBody(spawn);
-        const rig = buildCharacterRig(s.c, s.n, true);
+        const rig = buildCharacterRig(s.c, s.n, true, getTeamColor(s.tm ?? 'none'));
         const weaponIdx = Math.max(0, Math.min(WEAPONS.length - 1, s.w));
         const gun = buildWeaponViewModel(WEAPONS[weaponIdx].id);
         gun.scale.setScalar(0.85);
@@ -409,8 +438,11 @@ export class BotManager {
         rig.rightArm.add(gun);
         rig.root.position.copy(spawn);
         this.scene.add(rig.root);
+        const slotIdx = parseInt(s.id.replace('bot_', ''), 10);
         bot = {
           id: s.id,
+          slotIndex: Number.isNaN(slotIdx) ? 0 : slotIdx,
+          team: s.tm ?? 'none',
           name: s.n,
           charId: s.c,
           weaponIdx,

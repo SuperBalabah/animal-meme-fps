@@ -11,12 +11,21 @@ import { BotManager } from './game/BotManager';
 import { MatchManager } from './game/MatchManager';
 import { ControlModeSetting, PlayerController } from './game/PlayerController';
 import { RemotePlayerManager } from './game/RemotePlayerManager';
+import {
+  createDefaultSlots,
+  cycleCharacterId,
+  getTeamLabel,
+  type GameMode,
+  type LobbySlot,
+  type TeamId,
+} from './game/TeamConfig';
 import { CombatTarget, HitEvent, WeaponSystem } from './game/WeaponFactory';
 import {
   generateRoomCode,
   NetworkManager,
   sanitizeRoomCode,
   type AnimCode,
+  type SlotSync,
 } from './net/NetworkManager';
 import { HudUI } from './ui/HudUI';
 import { TouchControlsUI } from './ui/TouchControlsUI';
@@ -28,6 +37,8 @@ declare global {
   interface Window {
     __GAME_DEBUG__?: () => {
       phase: GamePhase;
+      gameMode: GameMode;
+      localTeam: TeamId;
       pos: [number, number, number];
       vel: [number, number, number];
       hp: number;
@@ -61,8 +72,7 @@ function loadSavedNickname(): string {
   } catch {
     // Ignore storage errors
   }
-  const suffix = String(Math.floor(10 + Math.random() * 89));
-  return `玩家${suffix}`;
+  return `玩家${Math.floor(10 + Math.random() * 89)}`;
 }
 
 function createApp(): void {
@@ -83,9 +93,11 @@ function createApp(): void {
   const bots = new BotManager(sceneManager.scene, arena.physics, arena.pickFarthestSpawn, assets);
 
   let phase: GamePhase = 'title';
+  let gameMode: GameMode = 'team';
   let selectedCharId: CharacterId = 'sheep';
   let nickname = loadSavedNickname();
-  let botCount = 4;
+  let slots: LobbySlot[] = createDefaultSlots(LOCAL_FALLBACK_ID, nickname, selectedCharId);
+
   let playerHp = 100;
   const playerMaxHp = 100;
   let kills = 0;
@@ -109,12 +121,101 @@ function createApp(): void {
   const getLocalId = (): string => net.selfPeerId || LOCAL_FALLBACK_ID;
   const isAuthoritativeHost = (): boolean => !net.isOnline() || net.isHost;
 
+  const getSlotForPlayer = (playerId: string): LobbySlot | undefined =>
+    slots.find((s) => s.kind === 'player' && s.ownerId === playerId);
+
+  const getPlayerTeam = (playerId: string): TeamId => {
+    if (gameMode === 'ffa') return 'none';
+    const slot = getSlotForPlayer(playerId);
+    return slot ? slot.team : 'red';
+  };
+
+  const getLocalTeam = (): TeamId => getPlayerTeam(getLocalId());
+
+  const getSpawnForTeam = (team: TeamId): THREE.Vector3 => {
+    const redSpawns = [arena.spawnPoints[0], arena.spawnPoints[2], arena.spawnPoints[4]];
+    const blueSpawns = [arena.spawnPoints[1], arena.spawnPoints[3], arena.spawnPoints[5]];
+    const pool = team === 'red' ? redSpawns : team === 'blue' ? blueSpawns : arena.spawnPoints;
+    const localSlot = getSlotForPlayer(getLocalId());
+    const idx = localSlot ? localSlot.index % pool.length : 0;
+    return pool[idx].clone();
+  };
+
+  const exportSlotsSync = (): SlotSync[] =>
+    slots.map((s) => ({ i: s.index, t: s.team, k: s.kind, o: s.ownerId, n: s.ownerName, c: s.charId }));
+
+  const applySlotsSync = (incoming: SlotSync[]): void => {
+    if (!Array.isArray(incoming) || incoming.length !== 6) return;
+    slots = incoming.map((s) => ({
+      index: s.i,
+      team: s.t,
+      kind: s.k,
+      ownerId: s.o,
+      ownerName: s.n,
+      charId: s.c,
+    }));
+    // Sync remote nameplate colors immediately
+    remotes.peers.forEach((_, peerId) => remotes.setTeam(peerId, getPlayerTeam(peerId)));
+    renderSlotsUI();
+  };
+
+  const broadcastHostSnapshot = (): void => {
+    if (!net.isOnline() || !isAuthoritativeHost()) return;
+    net.sendMatch({
+      ph: match.phase,
+      gm: gameMode,
+      tl: match.timeLeft,
+      sc: match.toSyncPayload(),
+      bots: bots.exportBotStates(),
+      sl: exportSlotsSync(),
+    });
+  };
+
+  const assignPlayerToSlot = (playerId: string, name: string, charId: CharacterId, preferredSlot?: number): void => {
+    const current = getSlotForPlayer(playerId);
+    if (preferredSlot !== undefined) {
+      const target = slots[preferredSlot];
+      if (target && target.index !== current?.index && (target.kind === 'open' || (target.kind === 'ai' && !current))) {
+        if (current) {
+          current.kind = 'open';
+          current.ownerId = null;
+          current.ownerName = '';
+        }
+        target.kind = 'player';
+        target.ownerId = playerId;
+        target.ownerName = name;
+        target.charId = charId;
+        return;
+      }
+    }
+    if (current) {
+      current.ownerName = name;
+      current.charId = charId;
+      return;
+    }
+    // Place joining player into first open slot (preferring team with fewer players!), else replace an AI slot
+    const openRed = slots.filter((s) => s.team === 'red' && s.kind === 'open');
+    const openBlue = slots.filter((s) => s.team === 'blue' && s.kind === 'open');
+    const redPlayers = slots.filter((s) => s.team === 'red' && s.kind === 'player').length;
+    const bluePlayers = slots.filter((s) => s.team === 'blue' && s.kind === 'player').length;
+    const pick =
+      bluePlayers < redPlayers
+        ? openBlue[0] ?? openRed[0] ?? slots.find((s) => s.team === 'blue' && s.kind === 'ai') ?? slots.find((s) => s.kind === 'ai')
+        : openRed[0] ?? openBlue[0] ?? slots.find((s) => s.team === 'red' && s.kind === 'ai') ?? slots.find((s) => s.kind === 'ai');
+    if (pick) {
+      pick.kind = 'player';
+      pick.ownerId = playerId;
+      pick.ownerName = name;
+      pick.charId = charId;
+    }
+  };
+
   // --- Top HUD & Debug Panel ---
   const hudTop = document.createElement('div');
   hudTop.className = 'hud-top';
   const badge = document.createElement('div');
   badge.className = 'badge-pill';
-  badge.textContent = '屋頂大亂鬥｜夕陽祭典版';
+  badge.textContent = '屋頂大亂鬥｜夕陽祭典 3v3';
 
   const hudActions = document.createElement('div');
   hudActions.className = 'hud-actions';
@@ -171,17 +272,12 @@ function createApp(): void {
     weaponIdx: number
   ) => {
     if (respawnTimer > 0 || phase !== 'playing') return;
-    if (knockback.lengthSq() > 0.01) {
-      arena.physics.applyKnockback(playerBody, knockback);
-    }
-    if (statusEffect === 'slow_staple') {
-      slowTimer = Math.max(slowTimer, statusDurationMs / 1000);
-    } else if (statusEffect === 'plunger_blind') {
+    if (knockback.lengthSq() > 0.01) arena.physics.applyKnockback(playerBody, knockback);
+    if (statusEffect === 'slow_staple') slowTimer = Math.max(slowTimer, statusDurationMs / 1000);
+    else if (statusEffect === 'plunger_blind') {
       plungerTimer = Math.max(plungerTimer, statusDurationMs / 1000);
       audio.playPlungerPop(0.95);
-    } else if (statusEffect === 'coffee_jitter') {
-      jitterTimer = Math.max(jitterTimer, statusDurationMs / 1000);
-    }
+    } else if (statusEffect === 'coffee_jitter') jitterTimer = Math.max(jitterTimer, statusDurationMs / 1000);
     if (damage <= 0) return;
 
     playerHp = Math.max(0, playerHp - damage);
@@ -201,14 +297,7 @@ function createApp(): void {
       match.recordKill(attackerId, getLocalId());
       hud.pushKillFeed(formatKillFeed(attackerName, nickname, w));
       if (net.isOnline()) {
-        net.sendKill({
-          v: getLocalId(),
-          vn: nickname,
-          a: attackerId,
-          an: attackerName,
-          w: weaponIdx,
-          fall: false,
-        });
+        net.sendKill({ v: getLocalId(), vn: nickname, a: attackerId, an: attackerName, w: weaponIdx, fall: false });
       }
     }
   };
@@ -217,21 +306,11 @@ function createApp(): void {
     const localId = getLocalId();
     const weaponIdx = Math.max(0, WEAPONS.findIndex((w) => w.id === hit.weapon.id));
 
-    // Local player hit (e.g. from AI bot or self rocket jump knockback)
     if (hit.targetId === localId) {
-      applyLocalDamage(
-        hit.damage,
-        hit.knockback,
-        hit.statusEffect,
-        hit.statusDurationMs,
-        hit.attackerId,
-        hit.attackerName,
-        weaponIdx
-      );
+      applyLocalDamage(hit.damage, hit.knockback, hit.statusEffect, hit.statusDurationMs, hit.attackerId, hit.attackerName, weaponIdx);
       return;
     }
 
-    // Remote multiplayer peer hit (Shooter-Side Hit Detection!)
     if (remotes.peers.has(hit.targetId)) {
       if (hit.attackerId === localId && hit.damage > 0) {
         remotes.triggerHitFlash(hit.targetId);
@@ -252,7 +331,6 @@ function createApp(): void {
       return;
     }
 
-    // Target is a bot (only Host/solo applies authoritative bot damage & kill score)
     if (!isAuthoritativeHost()) {
       if (hit.attackerId === localId && hit.damage > 0) {
         hud.triggerHitMarker(false);
@@ -270,23 +348,14 @@ function createApp(): void {
       return;
     }
 
-    const res = bots.applyHit(
-      hit.targetId,
-      hit.damage,
-      hit.knockback,
-      hit.statusEffect,
-      hit.statusDurationMs,
-      hit.attackerId,
-      hit.attackerName
-    );
+    const res = bots.applyHit(hit.targetId, hit.damage, hit.knockback, hit.statusEffect, hit.statusDurationMs, hit.attackerId, hit.attackerName);
     if (hit.attackerId === localId && hit.damage > 0 && res.bot) {
       hud.triggerHitMarker(res.killed);
       if (res.killed) {
         kills += 1;
         match.recordKill(localId, res.bot.id);
         audio.playKillChime();
-        const feed = formatKillFeed(nickname, res.bot.name, hit.weapon);
-        hud.pushKillFeed(feed);
+        hud.pushKillFeed(formatKillFeed(nickname, res.bot.name, hit.weapon));
         net.sendKill({ v: res.bot.id, vn: res.bot.name, a: localId, an: nickname, w: weaponIdx, fall: false });
       } else {
         audio.playHitMarker();
@@ -322,16 +391,14 @@ function createApp(): void {
   // --- Start / Pause / Result Overlay ---
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
-
   const card = document.createElement('div');
   card.className = 'panel-card';
 
   const titleEl = document.createElement('h1');
   titleEl.textContent = '動物×迷因大亂鬥';
-
   const subtitleEl = document.createElement('p');
   subtitleEl.className = 'subtitle';
-  subtitleEl.textContent = '開房傳連結給朋友，或單人跟 AI 展開 3 分鐘屋頂大亂鬥！';
+  subtitleEl.textContent = '紅藍兩小組 3v3，可自由指定哪些位子放 AI 或留給朋友！';
 
   const primaryBtn = document.createElement('button');
   primaryBtn.type = 'button';
@@ -340,7 +407,6 @@ function createApp(): void {
 
   const resultBoard = document.createElement('div');
   resultBoard.className = 'result-board hidden';
-
   const settingsGrid = document.createElement('div');
   settingsGrid.className = 'settings-grid';
 
@@ -359,8 +425,12 @@ function createApp(): void {
     nickname = nickInput.value.trim().slice(0, 12) || loadSavedNickname();
     nickInput.value = nickname;
     try { window.localStorage.setItem('amf_nickname', nickname); } catch {}
-    match.ensureEntry(getLocalId(), nickname, selectedCharId, false);
+    const mySlot = getSlotForPlayer(getLocalId());
+    if (mySlot) mySlot.ownerName = nickname;
+    match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
     net.sendHello({ n: nickname, c: selectedCharId, w: weaponSystem.currentWeaponIdx });
+    renderSlotsUI();
+    broadcastHostSnapshot();
   });
   nickRow.append(nickInput);
 
@@ -378,7 +448,6 @@ function createApp(): void {
   createRoomBtn.type = 'button';
   createRoomBtn.className = 'net-btn';
   createRoomBtn.textContent = '開新房';
-
   const joinRoomBtn = document.createElement('button');
   joinRoomBtn.type = 'button';
   joinRoomBtn.className = 'net-btn alt';
@@ -401,8 +470,168 @@ function createApp(): void {
   const netStatusEl = document.createElement('div');
   netStatusEl.className = 'net-status';
   netStatusEl.innerHTML = `<span><i class="dot"></i>目前：單機模式</span><span>可隨時開房連線</span>`;
-
   netBox.append(nickRow, roomRow, onlineActions, netStatusEl);
+
+  // Mode Toggle (2-Team 3v3 vs FFA)
+  const gmRow = document.createElement('div');
+  gmRow.className = 'setting-row';
+  const gmLabel = document.createElement('span');
+  gmLabel.textContent = '對戰模式';
+  const gmSeg = document.createElement('div');
+  gmSeg.className = 'segmented';
+  gmSeg.style.gridTemplateColumns = 'repeat(2, 1fr)';
+  const gmTeamBtn = document.createElement('button');
+  gmTeamBtn.type = 'button';
+  gmTeamBtn.textContent = '紅藍兩小組（3v3）';
+  const gmFfaBtn = document.createElement('button');
+  gmFfaBtn.type = 'button';
+  gmFfaBtn.textContent = '自由大亂鬥';
+  gmSeg.append(gmTeamBtn, gmFfaBtn);
+  gmRow.append(gmLabel, gmSeg);
+
+  const applyGameMode = (mode: GameMode) => {
+    gameMode = mode;
+    gmTeamBtn.classList.toggle('active', mode === 'team');
+    gmFfaBtn.classList.toggle('active', mode === 'ffa');
+    match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
+    remotes.peers.forEach((_, pid) => remotes.setTeam(pid, getPlayerTeam(pid)));
+    if (matchStarted && isAuthoritativeHost()) syncBotsWithScoreboard();
+    renderSlotsUI();
+    broadcastHostSnapshot();
+  };
+  gmTeamBtn.addEventListener('click', () => {
+    if (isAuthoritativeHost()) applyGameMode('team');
+    else net.sendSlotRequest({ req: 'mode', mode: 'team' });
+  });
+  gmFfaBtn.addEventListener('click', () => {
+    if (isAuthoritativeHost()) applyGameMode('ffa');
+    else net.sendSlotRequest({ req: 'mode', mode: 'ffa' });
+  });
+
+  // 2-Team 6-Slot Configurable Roster UI (Host toggles AI/Open & cycles AI character; anyone clicks Open slot to switch!)
+  const slotSection = document.createElement('div');
+  slotSection.className = 'setting-row';
+  const slotHeader = document.createElement('span');
+  slotHeader.textContent = '兩小組位子設定（點「AI⇄空位」調整、點空位換隊）';
+  const teamColumns = document.createElement('div');
+  teamColumns.className = 'team-columns';
+  slotSection.append(slotHeader, teamColumns);
+
+  const syncBotsWithScoreboard = () => {
+    match.clearBots();
+    bots.spawnFromSlots(slots, gameMode, arena.spawnPoints);
+    bots.bots.forEach((b) => match.ensureEntry(b.id, b.name, b.charId, true, b.team));
+  };
+
+  const handleHostSlotRequest = (actorId: string, req: { req: 'move' | 'toggle_ai' | 'cycle_bot' | 'mode'; slot?: number; mode?: GameMode }) => {
+    if (req.req === 'mode' && req.mode) {
+      applyGameMode(req.mode);
+      return;
+    }
+    const idx = req.slot;
+    if (idx === undefined || !slots[idx]) return;
+    const target = slots[idx];
+
+    if (req.req === 'move') {
+      const current = getSlotForPlayer(actorId);
+      if (target.kind === 'open' && current) {
+        const savedName = current.ownerName;
+        const savedChar = current.charId;
+        current.kind = 'open';
+        current.ownerId = null;
+        current.ownerName = '';
+        target.kind = 'player';
+        target.ownerId = actorId;
+        target.ownerName = savedName;
+        target.charId = savedChar;
+      }
+    } else if (req.req === 'toggle_ai') {
+      if (target.kind === 'ai') target.kind = 'open';
+      else if (target.kind === 'open') target.kind = 'ai';
+    } else if (req.req === 'cycle_bot' && target.kind === 'ai') {
+      target.charId = cycleCharacterId(target.charId);
+    }
+
+    match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
+    remotes.peers.forEach((_, pid) => remotes.setTeam(pid, getPlayerTeam(pid)));
+    if (matchStarted) syncBotsWithScoreboard();
+    renderSlotsUI();
+    broadcastHostSnapshot();
+  };
+
+  const renderSlotsUI = () => {
+    gmTeamBtn.classList.toggle('active', gameMode === 'team');
+    gmFfaBtn.classList.toggle('active', gameMode === 'ffa');
+    const localId = getLocalId();
+    const isHost = isAuthoritativeHost();
+    teamColumns.innerHTML = '';
+
+    (['red', 'blue'] as const).forEach((team) => {
+      const col = document.createElement('div');
+      col.className = `team-col ${team}`;
+      const title = document.createElement('div');
+      title.className = 'team-col-title';
+      const label = gameMode === 'team' ? (team === 'red' ? '🔴 紅隊' : '🔵 藍隊') : team === 'red' ? '槽位 A（1-3）' : '槽位 B（4-6）';
+      title.textContent = label;
+      col.appendChild(title);
+
+      slots
+        .filter((s) => s.team === team)
+        .forEach((slot) => {
+          const item = document.createElement('div');
+          const isMe = slot.kind === 'player' && slot.ownerId === localId;
+          item.className = `slot-item ${isMe ? 'me' : ''}`;
+
+          const mainBtn = document.createElement('button');
+          mainBtn.type = 'button';
+          mainBtn.className = 'slot-main-btn';
+
+          if (slot.kind === 'player') {
+            const ch = getCharacterById(slot.charId);
+            mainBtn.textContent = `${ch.badgeEmoji} ${slot.ownerName || '玩家'}${isMe ? ' (你)' : ''}`;
+            mainBtn.disabled = true;
+            item.appendChild(mainBtn);
+          } else if (slot.kind === 'ai') {
+            const ch = getCharacterById(slot.charId);
+            mainBtn.textContent = `${ch.badgeEmoji} AI·${ch.name}`;
+            mainBtn.title = '點擊切換這個 AI 的角色';
+            mainBtn.addEventListener('click', () => {
+              if (isHost) handleHostSlotRequest(localId, { req: 'cycle_bot', slot: slot.index });
+              else showToast('只有房主可調整 AI 角色');
+            });
+            item.appendChild(mainBtn);
+            if (isHost) {
+              const toggleBtn = document.createElement('button');
+              toggleBtn.type = 'button';
+              toggleBtn.className = 'slot-mini-btn ai';
+              toggleBtn.textContent = 'AI';
+              toggleBtn.title = '切換成空位';
+              toggleBtn.addEventListener('click', () => handleHostSlotRequest(localId, { req: 'toggle_ai', slot: slot.index }));
+              item.appendChild(toggleBtn);
+            }
+          } else {
+            mainBtn.textContent = '＋ 移到此位';
+            mainBtn.addEventListener('click', () => {
+              if (isHost) handleHostSlotRequest(localId, { req: 'move', slot: slot.index });
+              else net.sendSlotRequest({ req: 'move', slot: slot.index });
+            });
+            item.appendChild(mainBtn);
+            if (isHost) {
+              const toggleBtn = document.createElement('button');
+              toggleBtn.type = 'button';
+              toggleBtn.className = 'slot-mini-btn open';
+              toggleBtn.textContent = '設AI';
+              toggleBtn.title = '把此空位設為 AI';
+              toggleBtn.addEventListener('click', () => handleHostSlotRequest(localId, { req: 'toggle_ai', slot: slot.index }));
+              item.appendChild(toggleBtn);
+            }
+          }
+          col.appendChild(item);
+        });
+      teamColumns.appendChild(col);
+    });
+  };
+  renderSlotsUI();
 
   // Character Picker
   const charRow = document.createElement('div');
@@ -423,49 +652,24 @@ function createApp(): void {
       weaponSystem.setCharacterHands(c.id);
       if (c.id === 'sheep') audio.playSheepBleat();
       else audio.playSwap();
-      match.ensureEntry(getLocalId(), nickname, selectedCharId, false);
+      const mySlot = getSlotForPlayer(getLocalId());
+      if (mySlot) mySlot.charId = c.id;
+      match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
       net.sendHello({ n: nickname, c: selectedCharId, w: weaponSystem.currentWeaponIdx });
       syncCharButtons();
-      if (matchStarted && isAuthoritativeHost()) {
-        syncBotsWithScoreboard();
-      }
+      renderSlotsUI();
+      broadcastHostSnapshot();
     });
     charButtons.set(c.id, btn);
     charGrid.appendChild(btn);
   });
   const syncCharButtons = () => {
     const cfg = getCharacterById(selectedCharId);
-    charLabel.textContent = `選擇角色：${cfg.name}（${cfg.tagline}）`;
+    charLabel.textContent = `你的角色：${cfg.name}（${cfg.tagline}）`;
     charButtons.forEach((btn, id) => btn.classList.toggle('active', id === selectedCharId));
   };
   syncCharButtons();
   charRow.append(charLabel, charGrid);
-
-  // Bot count selector
-  const botRow = document.createElement('div');
-  botRow.className = 'setting-row';
-  const botLabel = document.createElement('span');
-  botLabel.textContent = 'AI 機器人數量（房主控制）';
-  const botSeg = document.createElement('div');
-  botSeg.className = 'segmented';
-  botSeg.style.gridTemplateColumns = 'repeat(4, 1fr)';
-  const botButtons = new Map<number, HTMLButtonElement>();
-  [0, 3, 4, 5].forEach((n) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = n === 0 ? '靶場' : `${n} 隻`;
-    btn.addEventListener('click', () => {
-      botCount = n;
-      botButtons.forEach((b, k) => b.classList.toggle('active', k === n));
-      if (matchStarted && isAuthoritativeHost()) {
-        syncBotsWithScoreboard();
-      }
-    });
-    botButtons.set(n, btn);
-    botSeg.appendChild(btn);
-  });
-  botButtons.get(botCount)?.classList.add('active');
-  botRow.append(botLabel, botSeg);
 
   // Sensitivity slider
   const sensRow = document.createElement('label');
@@ -513,29 +717,21 @@ function createApp(): void {
   resetBtn.className = 'secondary-btn';
   resetBtn.textContent = '回到出生點';
 
-  settingsGrid.append(netBox, charRow, botRow, sensRow, volRow, modeRow, resetBtn);
+  settingsGrid.append(netBox, gmRow, slotSection, charRow, sensRow, volRow, modeRow, resetBtn);
 
   const keycaps = document.createElement('div');
   keycaps.className = 'keycap-list';
-  keycaps.innerHTML =
-    '<span>左鍵 開火</span><span>1-5 切槍</span><span>R 換彈</span><span>Tab 戰績</span><span>Space 跳躍</span>';
+  keycaps.innerHTML = '<span>左鍵 開火</span><span>1-5 切槍</span><span>R 換彈</span><span>Tab 戰績</span><span>Space 跳躍</span>';
 
   card.append(titleEl, subtitleEl, primaryBtn, resultBoard, settingsGrid, keycaps);
   overlay.appendChild(card);
-
   uiRoot.append(hudTop, debugPanel, controlsHint, toast, overlay);
-
-  // --- Helpers ---
-  const syncBotsWithScoreboard = () => {
-    match.clearBots();
-    bots.spawnBots(botCount, selectedCharId, arena.spawnPoints);
-    bots.bots.forEach((b) => match.ensureEntry(b.id, b.name, b.charId, true));
-  };
 
   const getAllCombatTargets = (): CombatTarget[] => {
     const playerTarget: CombatTarget = {
       id: getLocalId(),
       name: nickname,
+      team: getLocalTeam(),
       pos: playerBody.pos,
       radius: 0.42,
       height: 1.7,
@@ -551,9 +747,21 @@ function createApp(): void {
       const online = status === 'connecting' || status === 'connected';
       roomRow.classList.toggle('hidden', online);
       onlineActions.classList.toggle('hidden', !online);
+
+      // Keep local slot ownerId synchronized with real WebRTC peerId
+      if (net.selfPeerId) {
+        const oldSlot = getSlotForPlayer(LOCAL_FALLBACK_ID);
+        if (oldSlot) oldSlot.ownerId = net.selfPeerId;
+        match.removeEntry(LOCAL_FALLBACK_ID);
+      } else {
+        const oldSlot = slots.find((s) => s.kind === 'player' && s.ownerId && s.ownerId !== LOCAL_FALLBACK_ID && !remotes.peers.has(s.ownerId));
+        if (oldSlot) oldSlot.ownerId = LOCAL_FALLBACK_ID;
+      }
+
       if (status === 'offline') {
         netStatusEl.innerHTML = `<span><i class="dot"></i>目前：單機模式</span><span>可開房或輸入房號</span>`;
         remotes.clear();
+        slots = createDefaultSlots(LOCAL_FALLBACK_ID, nickname, selectedCharId);
       } else if (status === 'connecting') {
         netStatusEl.innerHTML = `<span><i class="dot"></i>連線中 ${roomId}</span><span>${message ?? ''}</span>`;
       } else if (status === 'connected') {
@@ -562,24 +770,35 @@ function createApp(): void {
       } else {
         netStatusEl.innerHTML = `<span><i class="dot"></i>連線失敗</span><span>${message ?? '請稍後重試'}</span>`;
       }
-      // Update scoreboard local ID when peerId arrives
-      match.ensureEntry(getLocalId(), nickname, selectedCharId, false);
-      if (net.selfPeerId) match.removeEntry(LOCAL_FALLBACK_ID);
+      match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
+      renderSlotsUI();
     },
     onPeerHello: (peerId, data) => {
-      remotes.upsertHello(peerId, data);
-      match.ensureEntry(peerId, data.n, data.c, false);
+      if (isAuthoritativeHost()) {
+        assignPlayerToSlot(peerId, data.n, data.c);
+        renderSlotsUI();
+        broadcastHostSnapshot();
+      }
+      const tm = getPlayerTeam(peerId);
+      remotes.upsertHello(peerId, data, tm);
+      match.ensureEntry(peerId, data.n, data.c, false, tm);
       showToast(`${data.n} 加入了房間！`);
     },
     onPeerLeave: (peerId) => {
       const entity = remotes.peers.get(peerId);
       if (entity) showToast(`${entity.name} 離開了房間`);
+      const slot = getSlotForPlayer(peerId);
+      if (slot) {
+        slot.kind = 'open';
+        slot.ownerId = null;
+        slot.ownerName = '';
+      }
       remotes.remove(peerId);
       match.removeEntry(peerId);
+      renderSlotsUI();
+      broadcastHostSnapshot();
     },
-    onPeerState: (peerId, data) => {
-      remotes.applyState(peerId, data);
-    },
+    onPeerState: (peerId, data) => remotes.applyState(peerId, data),
     onPeerShoot: (peerId, data) => {
       const peer = remotes.peers.get(peerId);
       if (!peer) return;
@@ -587,9 +806,7 @@ function createApp(): void {
       const origin = new THREE.Vector3(data.o[0], data.o[1], data.o[2]);
       const dir = new THREE.Vector3(data.d[0], data.d[1], data.d[2]).normalize();
       const dist = origin.distanceTo(playerBody.pos);
-      const distScale = Math.max(0.16, 1 - dist / 42);
-      // Visual & audio mirror only (damage is authoritative on shooter-side `hit` packet)
-      weaponSystem.fireFromRay(peerId, peer.name, origin, dir, w, [], 1.0, distScale * 0.85);
+      weaponSystem.fireFromRay(peerId, peer.name, origin, dir, w, [], 1.0, Math.max(0.16, 1 - dist / 42) * 0.85, undefined, peer.team);
     },
     onPeerHit: (senderPeerId, data) => {
       const localId = getLocalId();
@@ -602,14 +819,7 @@ function createApp(): void {
         if (res.killed && res.bot) {
           match.recordKill(senderPeerId, res.bot.id);
           hud.pushKillFeed(formatKillFeed(data.an, res.bot.name, w));
-          net.sendKill({
-            v: res.bot.id,
-            vn: res.bot.name,
-            a: senderPeerId,
-            an: data.an,
-            w: data.w,
-            fall: false,
-          });
+          net.sendKill({ v: res.bot.id, vn: res.bot.name, a: senderPeerId, an: data.an, w: data.w, fall: false });
         }
       }
     },
@@ -621,23 +831,22 @@ function createApp(): void {
         audio.playKillChime();
       }
       match.recordKill(data.fall ? null : data.a, data.v);
-      const msg = data.fall
-        ? `${data.vn} 飛出屋頂墜樓了`
-        : formatKillFeed(data.an, data.vn, w);
-      hud.pushKillFeed(msg);
+      hud.pushKillFeed(data.fall ? `${data.vn} 飛出屋頂墜樓了` : formatKillFeed(data.an, data.vn, w));
+    },
+    onSlotRequest: (senderPeerId, data) => {
+      if (!isAuthoritativeHost()) return;
+      handleHostSlotRequest(senderPeerId, data);
     },
     onMatchSync: (_senderPeerId, data) => {
       if (isAuthoritativeHost()) return;
+      gameMode = data.gm ?? 'team';
       match.timeLeft = data.tl;
+      applySlotsSync(data.sl);
       match.applySyncPayload(data.sc, getLocalId());
       bots.applyNetworkBots(data.bots, 0.05);
-      if (data.ph === 'result' && phase === 'playing') {
-        showResultScreen();
-      }
+      if (data.ph === 'result' && phase === 'playing') showResultScreen();
     },
-    onRematch: () => {
-      startNewRound();
-    },
+    onRematch: () => startNewRound(),
   });
 
   createRoomBtn.addEventListener('click', () => {
@@ -678,43 +887,26 @@ function createApp(): void {
     camera: sceneManager.camera,
     touchUI,
     onPointerLockChange: (locked) => {
-      if (!locked && phase === 'playing' && !controller.isTouchMode()) {
-        setPhase('paused');
-      }
+      if (!locked && phase === 'playing' && !controller.isTouchMode()) setPhase('paused');
     },
     onFireChange: (firing) => {
       audio.unlock();
       isFiring = firing;
     },
-    onReload: () => {
-      audio.unlock();
-      weaponSystem.startReload();
-    },
-    onWeaponSelect: (idx) => {
-      audio.unlock();
-      weaponSystem.selectWeapon(idx);
-    },
-    onWeaponCycle: (delta) => {
-      audio.unlock();
-      weaponSystem.cycleWeapon(delta);
-    },
+    onReload: () => { audio.unlock(); weaponSystem.startReload(); },
+    onWeaponSelect: (idx) => { audio.unlock(); weaponSystem.selectWeapon(idx); },
+    onWeaponCycle: (delta) => { audio.unlock(); weaponSystem.cycleWeapon(delta); },
   });
 
   const syncModeButtons = () => {
-    modeButtons.forEach((btn, mode) => {
-      btn.classList.toggle('active', controller.modeSetting === mode);
-    });
+    modeButtons.forEach((btn, mode) => btn.classList.toggle('active', controller.modeSetting === mode));
     controlsHint.classList.toggle('hidden', phase !== 'playing' || controller.isTouchMode());
   };
-
   modeOptions.forEach(({ mode, label }) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = label;
-    btn.addEventListener('click', () => {
-      controller.setModeSetting(mode);
-      syncModeButtons();
-    });
+    btn.addEventListener('click', () => { controller.setModeSetting(mode); syncModeButtons(); });
     modeButtons.set(mode, btn);
     modeSeg.appendChild(btn);
   });
@@ -725,17 +917,13 @@ function createApp(): void {
     controller.sensitivity = val;
     sensLabel.textContent = `視角靈敏度：${val.toFixed(1)}×`;
   });
-
   volInput.addEventListener('input', () => {
     const val = parseFloat(volInput.value);
     audio.setVolume(val);
     volLabel.textContent = `音效音量：${Math.round(val * 100)}%`;
   });
 
-  const respawnPlayerAt = (
-    spawnPos = arena.spawnPoints[0],
-    yaw = Math.atan2(-spawnPos.x, -spawnPos.z) + Math.PI
-  ) => {
+  const respawnPlayerAt = (spawnPos = getSpawnForTeam(getLocalTeam()), yaw = Math.atan2(-spawnPos.x, -spawnPos.z) + Math.PI) => {
     playerBody.pos.copy(spawnPos);
     playerBody.vel.set(0, 0, 0);
     playerBody.grounded = false;
@@ -749,28 +937,38 @@ function createApp(): void {
     controller.resetOrientation(yaw, -0.04);
     sceneManager.camera.rotation.z = 0;
   };
-
-  resetBtn.addEventListener('click', () => {
-    respawnPlayerAt();
-    showToast('已重置到屋頂出生點');
-  });
+  resetBtn.addEventListener('click', () => { respawnPlayerAt(); showToast('已重置到隊伍出生點'); });
 
   const renderResultBoard = () => {
     const lb = match.getSortedLeaderboard();
     const localId = getLocalId();
-    const winner = lb[0];
-    titleEl.textContent = winner ? `🏆 冠軍：${winner.name}` : '對戰結束';
-    subtitleEl.textContent = '3 分鐘屋頂大亂鬥結算排行榜';
-    resultBoard.innerHTML = lb
-      .map((e, i) => {
-        const ch = getCharacterById(e.charId);
-        return `<div class="sb-row ${e.id === localId ? 'me' : ''}">
-          <span class="sb-rank">#${i + 1}</span>
-          <span class="sb-name">${ch.badgeEmoji} ${e.name}${e.isBot ? ' <small>[AI]</small>' : ''}</span>
-          <span class="sb-kd">${e.kills} 殺 / ${e.deaths} 亡</span>
-        </div>`;
-      })
-      .join('');
+    const renderRows = (list: typeof lb) =>
+      list
+        .map((e, i) => {
+          const ch = getCharacterById(e.charId);
+          return `<div class="sb-row ${e.id === localId ? 'me' : ''}">
+            <span class="sb-rank">#${i + 1}</span>
+            <span class="sb-name">${ch.badgeEmoji} ${e.name}${e.isBot ? ' <small>[AI]</small>' : ''}</span>
+            <span class="sb-kd">${e.kills} 殺 / ${e.deaths} 亡</span>
+          </div>`;
+        })
+        .join('');
+
+    if (gameMode === 'team') {
+      const redKills = match.getTeamKills('red');
+      const blueKills = match.getTeamKills('blue');
+      titleEl.textContent = redKills > blueKills ? '🏆 紅隊獲勝！' : blueKills > redKills ? '🏆 藍隊獲勝！' : '🤝 雙方平手！';
+      subtitleEl.textContent = `紅隊 ${redKills} 殺 vs 藍隊 ${blueKills} 殺`;
+      resultBoard.innerHTML = `
+        <div class="sb-team-head red">🔴 紅隊（${redKills} 殺）</div>${renderRows(lb.filter((e) => e.team === 'red'))}
+        <div class="sb-team-head blue">🔵 藍隊（${blueKills} 殺）</div>${renderRows(lb.filter((e) => e.team === 'blue'))}
+      `;
+    } else {
+      const winner = lb[0];
+      titleEl.textContent = winner ? `🏆 冠軍：${winner.name}` : '對戰結束';
+      subtitleEl.textContent = '3 分鐘屋頂大亂鬥結算排行榜';
+      resultBoard.innerHTML = renderRows(lb);
+    }
   };
 
   const showResultScreen = () => {
@@ -795,16 +993,12 @@ function createApp(): void {
     deaths = 0;
     respawnTimer = 0;
     match.startRound();
-    match.ensureEntry(getLocalId(), nickname, selectedCharId, false);
-    if (isAuthoritativeHost()) {
-      syncBotsWithScoreboard();
-    }
-    respawnPlayerAt(arena.spawnPoints[0]);
+    match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
+    if (isAuthoritativeHost()) syncBotsWithScoreboard();
+    respawnPlayerAt(getSpawnForTeam(getLocalTeam()));
     matchStarted = true;
     setPhase('playing');
-    if (!controller.isTouchMode()) {
-      controller.requestDesktopPointerLock();
-    }
+    if (!controller.isTouchMode()) controller.requestDesktopPointerLock();
   };
 
   const setPhase = (next: GamePhase) => {
@@ -823,17 +1017,18 @@ function createApp(): void {
       showScoreboard = false;
       coffeeRoll = 0;
       sceneManager.camera.rotation.z = 0;
-      titleEl.textContent = '暫停／房間與設定';
+      renderSlotsUI();
+      titleEl.textContent = '暫停／分隊與設定';
       subtitleEl.textContent = net.isOnline()
-        ? `目前在房間 ${net.roomId}（在線 ${net.getPeerCount() + 1} 人）`
-        : '隨時可以開房連線、換角或調整 AI 人數。';
+        ? `房間 ${net.roomId}（在線 ${net.getPeerCount() + 1} 人）· ${gameMode === 'team' ? '紅藍兩小組' : '自由大亂鬥'}`
+        : '隨時可切換模式、調整哪些位子放 AI 或換隊。';
       primaryBtn.textContent = '繼續大亂鬥';
       controller.exitPointerLock();
     } else if (phase === 'title') {
       titleEl.textContent = '動物×迷因大亂鬥';
       subtitleEl.textContent = urlRoom
         ? `偵測到邀請房間 ${urlRoom}，點開始自動加入並展開對戰！`
-        : '開房傳連結給朋友，或單人跟 AI 展開 3 分鐘屋頂大亂鬥！';
+        : '紅藍兩小組 3v3，可自由指定哪些位子放 AI 或留給朋友！';
       primaryBtn.textContent = urlRoom ? `加入房間 ${urlRoom} 開打` : '開始屋頂大亂鬥';
     }
   };
@@ -853,71 +1048,37 @@ function createApp(): void {
       return;
     }
     setPhase('playing');
-    if (!controller.isTouchMode()) {
-      controller.requestDesktopPointerLock();
-    }
+    if (!controller.isTouchMode()) controller.requestDesktopPointerLock();
   };
 
   primaryBtn.addEventListener('click', resumeGame);
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Tab' && phase === 'playing') {
-      e.preventDefault();
-      showScoreboard = true;
-    } else if (e.code === 'Escape' && phase === 'playing' && !controller.isPointerLocked()) {
-      setPhase('paused');
-    }
+    if (e.code === 'Tab' && phase === 'playing') { e.preventDefault(); showScoreboard = true; }
+    else if (e.code === 'Escape' && phase === 'playing' && !controller.isPointerLocked()) setPhase('paused');
   });
-  window.addEventListener('keyup', (e) => {
-    if (e.code === 'Tab') showScoreboard = false;
-  });
+  window.addEventListener('keyup', (e) => { if (e.code === 'Tab') showScoreboard = false; });
 
-  match.ensureEntry(getLocalId(), nickname, selectedCharId, false);
+  match.ensureEntry(getLocalId(), nickname, selectedCharId, false, getLocalTeam());
   respawnPlayerAt();
   setPhase('title');
 
-  // Auto-join if invited via ?room=ABCDEF
-  if (urlRoom) {
-    void net.join(urlRoom, { n: nickname, c: selectedCharId, w: weaponSystem.currentWeaponIdx });
-  }
+  if (urlRoom) void net.join(urlRoom, { n: nickname, c: selectedCharId, w: weaponSystem.currentWeaponIdx });
 
-  // --- Read-only debug handle ---
   window.__GAME_DEBUG__ = () => {
     const s = sceneManager.getStats();
     return {
-      phase,
-      pos: [
-        Number(playerBody.pos.x.toFixed(2)),
-        Number(playerBody.pos.y.toFixed(2)),
-        Number(playerBody.pos.z.toFixed(2)),
-      ],
-      vel: [
-        Number(playerBody.vel.x.toFixed(2)),
-        Number(playerBody.vel.y.toFixed(2)),
-        Number(playerBody.vel.z.toFixed(2)),
-      ],
-      hp: playerHp,
-      kills,
-      deaths,
-      charId: selectedCharId,
-      weaponId: weaponSystem.getCurrentWeapon().id,
-      botCount: bots.bots.length,
-      roomId: net.roomId,
-      netStatus: net.status,
-      peerCount: net.getPeerCount(),
-      isHost: net.isHost,
-      timeLeft: Math.round(match.timeLeft),
-      grounded: playerBody.grounded,
-      onRamp: playerBody.onRamp,
-      touchMode: controller.isTouchMode(),
-      drawCalls: s.drawCalls,
-      triangles: s.triangles,
-      pixelRatio: s.pixelRatio,
-      fps: Math.round(fps),
+      phase, gameMode, localTeam: getLocalTeam(),
+      pos: [Number(playerBody.pos.x.toFixed(2)), Number(playerBody.pos.y.toFixed(2)), Number(playerBody.pos.z.toFixed(2))],
+      vel: [Number(playerBody.vel.x.toFixed(2)), Number(playerBody.vel.y.toFixed(2)), Number(playerBody.vel.z.toFixed(2))],
+      hp: playerHp, kills, deaths, charId: selectedCharId, weaponId: weaponSystem.getCurrentWeapon().id,
+      botCount: bots.bots.length, roomId: net.roomId, netStatus: net.status, peerCount: net.getPeerCount(),
+      isHost: net.isHost, timeLeft: Math.round(match.timeLeft), grounded: playerBody.grounded,
+      onRamp: playerBody.onRamp, touchMode: controller.isTouchMode(), drawCalls: s.drawCalls,
+      triangles: s.triangles, pixelRatio: s.pixelRatio, fps: Math.round(fps),
     };
   };
 
-  // --- Main Loop ---
   let lastTime = performance.now();
   let rafId = 0;
 
@@ -925,113 +1086,58 @@ function createApp(): void {
     rafId = requestAnimationFrame(tick);
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
-
-    fpsFrames++;
-    fpsElapsed += dt;
-    if (fpsElapsed >= 0.4) {
-      fps = fpsFrames / fpsElapsed;
-      fpsFrames = 0;
-      fpsElapsed = 0;
-    }
+    fpsFrames++; fpsElapsed += dt;
+    if (fpsElapsed >= 0.4) { fps = fpsFrames / fpsElapsed; fpsFrames = 0; fpsElapsed = 0; }
 
     remotes.update(dt);
 
     if (phase === 'playing') {
       const localId = getLocalId();
+      const localTeam = getLocalTeam();
       if (slowTimer > 0) slowTimer = Math.max(0, slowTimer - dt);
       if (plungerTimer > 0) plungerTimer = Math.max(0, plungerTimer - dt);
       if (jitterTimer > 0) jitterTimer = Math.max(0, jitterTimer - dt);
 
-      // Authoritative 3-minute round countdown & 1Hz Host sync
       if (isAuthoritativeHost()) {
         const ended = match.tick(dt);
-        if (ended) {
-          if (net.isOnline()) {
-            net.sendMatch({
-              ph: 'result',
-              tl: 0,
-              sc: match.toSyncPayload(),
-              bots: bots.exportBotStates(),
-            });
-          }
-          showResultScreen();
-        } else if (net.isOnline()) {
+        if (ended) { broadcastHostSnapshot(); showResultScreen(); }
+        else if (net.isOnline()) {
           hostSyncTimer += dt;
-          if (hostSyncTimer >= 0.25) {
-            hostSyncTimer = 0;
-            net.sendMatch({
-              ph: match.phase,
-              tl: match.timeLeft,
-              sc: match.toSyncPayload(),
-              bots: bots.exportBotStates(),
-            });
-          }
+          if (hostSyncTimer >= 0.25) { hostSyncTimer = 0; broadcastHostSnapshot(); }
         }
       }
 
       const allTargets = getAllCombatTargets();
-      const playerTarget = allTargets[0];
-
       if (respawnTimer > 0) {
         respawnTimer -= dt;
         weaponSystem.setViewModelVisible(false);
         if (respawnTimer <= 0) {
           respawnTimer = 0;
-          const enemyPositions = [
-            ...bots.bots.filter((b) => b.alive).map((b) => b.body.pos.clone()),
-            ...Array.from(remotes.peers.values()).filter((p) => p.alive).map((p) => p.renderPos.clone()),
-          ];
-          const sp = arena.pickFarthestSpawn(enemyPositions);
-          const toCenterYaw = Math.atan2(-sp.x, -sp.z) + Math.PI;
-          respawnPlayerAt(sp, toCenterYaw);
+          const sp = getSpawnForTeam(localTeam);
+          respawnPlayerAt(sp, Math.atan2(-sp.x, -sp.z) + Math.PI);
           weaponSystem.setViewModelVisible(true);
         }
       } else {
         const moveInput = controller.sampleMoveInput();
-        const speedMult = (slowTimer > 0 ? 0.65 : 1.0) * (jitterTimer > 0 ? 1.25 : 1.0);
-        moveInput.speedMultiplier = speedMult;
-
+        moveInput.speedMultiplier = (slowTimer > 0 ? 0.65 : 1.0) * (jitterTimer > 0 ? 1.25 : 1.0);
         arena.physics.step(playerBody, moveInput, dt, () => {
-          deaths += 1;
-          respawnTimer = 3.0;
-          isFiring = false;
+          deaths += 1; respawnTimer = 3.0; isFiring = false;
           match.recordKill(null, localId);
           hud.pushKillFeed(`${nickname} 不小心飛出屋頂了`);
-          if (net.isOnline()) {
-            net.sendKill({
-              v: localId,
-              vn: nickname,
-              a: '',
-              an: '',
-              w: weaponSystem.currentWeaponIdx,
-              fall: true,
-            });
-          }
+          if (net.isOnline()) net.sendKill({ v: localId, vn: nickname, a: '', an: '', w: weaponSystem.currentWeaponIdx, fall: true });
         });
 
-        if (controller.isTouchMode()) {
-          controller.lookSpeedScale = weaponSystem.isAimingNearTarget(allTargets, localId) ? 0.68 : 1.0;
-        } else {
-          controller.lookSpeedScale = 1.0;
-        }
-
-        if (isFiring) {
-          weaponSystem.tryPlayerFire(localId, nickname, allTargets, controller.isTouchMode());
-        }
-
+        controller.lookSpeedScale = controller.isTouchMode() && weaponSystem.isAimingNearTarget(allTargets, localId) ? 0.68 : 1.0;
+        if (isFiring) weaponSystem.tryPlayerFire(localId, nickname, allTargets, controller.isTouchMode(), localTeam);
         controller.syncCamera(playerBody, dt, moveInput.sprinting);
 
-        if (weaponSystem.recoilPitchKick > 0.001) {
-          sceneManager.camera.rotation.x += weaponSystem.recoilPitchKick * 0.55;
-        }
+        if (weaponSystem.recoilPitchKick > 0.001) sceneManager.camera.rotation.x += weaponSystem.recoilPitchKick * 0.55;
         if (jitterTimer > 0) {
           coffeeRoll = Math.sin(now * 0.055) * 0.025;
           sceneManager.camera.rotation.x += Math.cos(now * 0.072) * 0.008;
-        } else if (Math.abs(coffeeRoll) > 0.0005) {
-          coffeeRoll *= Math.exp(-dt * 12);
-        } else {
-          coffeeRoll = 0;
-        }
+        } else if (Math.abs(coffeeRoll) > 0.0005) coffeeRoll *= Math.exp(-dt * 12);
+        else coffeeRoll = 0;
+
         const shakeAmt = weaponSystem.screenShake;
         const shakeZ = shakeAmt > 0.0005 ? (Math.random() - 0.5) * shakeAmt * 0.9 : 0;
         if (shakeAmt > 0.0005) {
@@ -1046,112 +1152,54 @@ function createApp(): void {
       net.sendStateThrottled(now, {
         p: [Number(playerBody.pos.x.toFixed(2)), Number(playerBody.pos.y.toFixed(2)), Number(playerBody.pos.z.toFixed(2))],
         r: [Number(controller.yaw.toFixed(3)), Number(controller.pitch.toFixed(3))],
-        w: weaponSystem.currentWeaponIdx,
-        a: animCode,
-        hp: Math.round(playerHp),
-        al: respawnTimer <= 0,
+        w: weaponSystem.currentWeaponIdx, a: animCode, hp: Math.round(playerHp), al: respawnTimer <= 0,
       });
 
       weaponSystem.update(dt, pSpeed, allTargets, controller.isTouchMode());
       if (isAuthoritativeHost()) {
-        bots.update(dt, playerTarget, weaponSystem, (bot) => {
+        bots.update(dt, allTargets, weaponSystem, (bot) => {
           const attacker = bot.lastAttackerId || null;
           match.recordKill(attacker, bot.id);
           if (bot.lastAttackerId === localId) {
-            kills += 1;
-            audio.playKillChime();
-            hud.pushKillFeed(`${nickname} 把 ${bot.name} 轟下屋頂了！`);
-          } else {
-            hud.pushKillFeed(`${bot.name} 飛出屋頂墜樓了`);
-          }
-          if (net.isOnline()) {
-            net.sendKill({
-              v: bot.id,
-              vn: bot.name,
-              a: bot.lastAttackerId,
-              an: bot.lastAttackerName,
-              w: 0,
-              fall: true,
-            });
-          }
+            kills += 1; audio.playKillChime(); hud.pushKillFeed(`${nickname} 把 ${bot.name} 轟下屋頂了！`);
+          } else hud.pushKillFeed(`${bot.name} 飛出屋頂墜樓了`);
+          if (net.isOnline()) net.sendKill({ v: bot.id, vn: bot.name, a: bot.lastAttackerId, an: bot.lastAttackerName, w: 0, fall: true });
         });
       }
 
       hud.update(dt, {
-        hp: playerHp,
-        maxHp: playerMaxHp,
-        kills,
-        deaths,
+        hp: playerHp, maxHp: playerMaxHp, kills, deaths, gameMode, localTeam,
+        redScore: match.getTeamKills('red'), blueScore: match.getTeamKills('blue'),
         timeLeftSec: match.timeLeft,
-        roomLabel: net.isOnline() ? `房 ${net.roomId} · ${net.getPeerCount() + 1}人` : '',
-        leaderboard: match.getSortedLeaderboard(),
-        localId,
-        showScoreboard,
-        weaponIdx: weaponSystem.currentWeaponIdx,
-        ammo: weaponSystem.getCurrentAmmo(),
-        isReloading: weaponSystem.isReloading,
-        reloadProgress: weaponSystem.reloadProgress,
-        respawnSec: respawnTimer,
-        slowActive: slowTimer > 0,
-        jitterActive: jitterTimer > 0,
-        plungerActive: plungerTimer > 0,
-        character: getCharacterById(selectedCharId),
-        touchMode: controller.isTouchMode(),
-        visible: true,
+        roomLabel: net.isOnline() ? `房 ${net.roomId} · ${getTeamLabel(localTeam)}` : '',
+        leaderboard: match.getSortedLeaderboard(), localId, showScoreboard,
+        weaponIdx: weaponSystem.currentWeaponIdx, ammo: weaponSystem.getCurrentAmmo(),
+        isReloading: weaponSystem.isReloading, reloadProgress: weaponSystem.reloadProgress,
+        respawnSec: respawnTimer, slowActive: slowTimer > 0, jitterActive: jitterTimer > 0,
+        plungerActive: plungerTimer > 0, character: getCharacterById(selectedCharId),
+        touchMode: controller.isTouchMode(), visible: true,
       });
     } else if (phase === 'title') {
       orbitAngle += dt * 0.14;
-      const rad = 26;
-      sceneManager.camera.position.set(
-        Math.cos(orbitAngle) * rad,
-        11.5,
-        Math.sin(orbitAngle) * rad
-      );
+      sceneManager.camera.position.set(Math.cos(orbitAngle) * 26, 11.5, Math.sin(orbitAngle) * 26);
       sceneManager.camera.lookAt(0, 1.5, 0);
       hud.update(dt, {
-        hp: playerHp,
-        maxHp: playerMaxHp,
-        kills,
-        deaths,
-        timeLeftSec: match.timeLeft,
-        roomLabel: '',
-        leaderboard: [],
-        localId: getLocalId(),
-        showScoreboard: false,
-        weaponIdx: weaponSystem.currentWeaponIdx,
-        ammo: weaponSystem.getCurrentAmmo(),
-        isReloading: false,
-        reloadProgress: 0,
-        respawnSec: 0,
-        slowActive: false,
-        jitterActive: false,
-        plungerActive: false,
-        character: getCharacterById(selectedCharId),
-        touchMode: controller.isTouchMode(),
-        visible: false,
+        hp: playerHp, maxHp: playerMaxHp, kills, deaths, gameMode, localTeam: getLocalTeam(),
+        redScore: 0, blueScore: 0, timeLeftSec: match.timeLeft, roomLabel: '', leaderboard: [],
+        localId: getLocalId(), showScoreboard: false, weaponIdx: weaponSystem.currentWeaponIdx,
+        ammo: weaponSystem.getCurrentAmmo(), isReloading: false, reloadProgress: 0, respawnSec: 0,
+        slowActive: false, jitterActive: false, plungerActive: false,
+        character: getCharacterById(selectedCharId), touchMode: controller.isTouchMode(), visible: false,
       });
     } else {
       hud.update(dt, {
-        hp: playerHp,
-        maxHp: playerMaxHp,
-        kills,
-        deaths,
-        timeLeftSec: match.timeLeft,
-        roomLabel: '',
-        leaderboard: [],
-        localId: getLocalId(),
-        showScoreboard: false,
-        weaponIdx: weaponSystem.currentWeaponIdx,
-        ammo: weaponSystem.getCurrentAmmo(),
-        isReloading: weaponSystem.isReloading,
-        reloadProgress: weaponSystem.reloadProgress,
-        respawnSec: 0,
-        slowActive: slowTimer > 0,
-        jitterActive: jitterTimer > 0,
-        plungerActive: plungerTimer > 0,
-        character: getCharacterById(selectedCharId),
-        touchMode: controller.isTouchMode(),
-        visible: false,
+        hp: playerHp, maxHp: playerMaxHp, kills, deaths, gameMode, localTeam: getLocalTeam(),
+        redScore: match.getTeamKills('red'), blueScore: match.getTeamKills('blue'),
+        timeLeftSec: match.timeLeft, roomLabel: '', leaderboard: [], localId: getLocalId(),
+        showScoreboard: false, weaponIdx: weaponSystem.currentWeaponIdx, ammo: weaponSystem.getCurrentAmmo(),
+        isReloading: false, reloadProgress: 0, respawnSec: 0,
+        slowActive: slowTimer > 0, jitterActive: jitterTimer > 0, plungerActive: plungerTimer > 0,
+        character: getCharacterById(selectedCharId), touchMode: controller.isTouchMode(), visible: false,
       });
     }
 
@@ -1162,8 +1210,7 @@ function createApp(): void {
       debugPanel.innerHTML = [
         `FPS: ${Math.round(fps)} | DPR: ${s.pixelRatio.toFixed(2)}`,
         `Draw Calls: ${s.drawCalls} | Tris: ${s.triangles.toLocaleString()}`,
-        `Pos: ${playerBody.pos.x.toFixed(1)}, ${playerBody.pos.y.toFixed(2)}, ${playerBody.pos.z.toFixed(1)}`,
-        `Room: ${net.roomId || 'SOLO'} (${net.getPeerCount() + 1}P) | Host: ${net.isHost}`,
+        `Mode: ${gameMode} (${getTeamLabel(getLocalTeam())}) | Room: ${net.roomId || 'SOLO'}`,
         `Bots: ${bots.bots.filter((b) => b.alive).length}/${bots.bots.length} | Wep: ${weaponSystem.getCurrentWeapon().shortName}`,
       ].join('<br>');
     }
@@ -1174,16 +1221,9 @@ function createApp(): void {
   window.addEventListener('beforeunload', () => {
     cancelAnimationFrame(rafId);
     void net.leave();
-    remotes.dispose();
-    bots.dispose();
-    weaponSystem.dispose();
-    hud.dispose();
-    audio.dispose();
-    assets.dispose();
-    controller.dispose();
-    touchUI.dispose();
-    sceneManager.dispose();
-    disposeSharedStylizedResources();
+    remotes.dispose(); bots.dispose(); weaponSystem.dispose(); hud.dispose();
+    audio.dispose(); assets.dispose(); controller.dispose(); touchUI.dispose();
+    sceneManager.dispose(); disposeSharedStylizedResources();
   });
 }
 
