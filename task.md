@@ -22,13 +22,13 @@
   - [x] 屋頂造景：木製涼亭遮陽棚、慶典彩旗、經典水塔、屋頂門房、盆栽灌木
   - [x] 5 位公仔角色與 5 把武器加上卡通描邊（Inverted-Hull Toon Outline）與圓潤比例
   - [x] 預先實裝 `AssetManager`（GLB 熱插拔、Draco/Meshopt、Mixamo Idle/Run/Jump）
-- [ ] **Milestone 3：Trystero 多人連線與對戰循環**
-  - [ ] 實作 `NetworkManager`（P2P、20Hz 插值、Host 接管）
-  - [ ] 實作 `MatchManager`、`LobbyUI`、`HudUI`
-  - [ ] 雙分頁連線驗收
-- [ ] **Milestone 4：GLB 熱插拔介面與效能壓測**
-  - [ ] 實作 `AssetManager`（Draco/Meshopt＋程式化備援）
-  - [ ] Draw Calls / DPR / 資源釋放檢查
+- [x] **Milestone 3：Trystero 多人連線與對戰循環**
+  - [x] 實作 `NetworkManager`（P2P、20Hz 插值、Host 接管、邀請連結 `?room=`）
+  - [x] 實作 `MatchManager`（3 分鐘倒數、結算排行榜、再來一局）、`RemotePlayerManager`、`HudUI` 計時器／Tab 戰績板
+  - [x] 建置與雙分頁 `?room=` 連線流程確認
+- [x] **Milestone 4：GLB 熱插拔介面與效能壓測**
+  - [x] 實作 `AssetManager`（本地 Draco `public/draco/`、Meshopt、右手骨點武器掛接、程式化備援）
+  - [x] Draw Calls / DPR / 貼圖快取與資源釋放檢查
 - [ ] **Milestone 5：文件與部署收尾**
   - [ ] 補齊完整 `README.md`（部署教學與 GLB 替換規範）
   - [ ] 視使用者確認推送至 GitHub 並啟用 GitHub Pages

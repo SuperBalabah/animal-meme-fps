@@ -1,11 +1,17 @@
-import { CharacterConfig } from '../data/characters';
+import { CharacterConfig, getCharacterById } from '../data/characters';
 import { WEAPONS, WeaponConfig } from '../data/weapons';
+import { formatMatchClock, type ScoreEntry } from '../game/MatchManager';
 
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
   kills: number;
   deaths: number;
+  timeLeftSec: number;
+  roomLabel: string;
+  leaderboard: ScoreEntry[];
+  localId: string;
+  showScoreboard: boolean;
   weaponIdx: number;
   ammo: number;
   isReloading: boolean;
@@ -25,6 +31,9 @@ export class HudUI {
   private readonly hpFill: HTMLDivElement;
   private readonly hpText: HTMLSpanElement;
   private readonly scoreBadge: HTMLDivElement;
+  private readonly timerPill: HTMLDivElement;
+  private readonly scoreboardOverlay: HTMLDivElement;
+  private readonly scoreboardBody: HTMLDivElement;
   private readonly skillBadge: HTMLDivElement;
   private readonly ammoText: HTMLDivElement;
   private readonly weaponName: HTMLDivElement;
@@ -87,6 +96,21 @@ export class HudUI {
     this.scoreBadge = document.createElement('div');
     this.scoreBadge.className = 'score-pill';
     this.scoreBadge.textContent = '擊殺 0 · 陣亡 0';
+
+    // Top-center match countdown & room status pill
+    this.timerPill = document.createElement('div');
+    this.timerPill.className = 'timer-pill';
+    this.timerPill.textContent = '03:00';
+
+    // Tab Scoreboard overlay
+    this.scoreboardOverlay = document.createElement('div');
+    this.scoreboardOverlay.className = 'scoreboard-overlay hidden';
+    const sbTitle = document.createElement('div');
+    sbTitle.className = 'scoreboard-title';
+    sbTitle.textContent = '即時戰績板';
+    this.scoreboardBody = document.createElement('div');
+    this.scoreboardBody.className = 'scoreboard-body';
+    this.scoreboardOverlay.append(sbTitle, this.scoreboardBody);
 
     this.skillBadge = document.createElement('div');
     this.skillBadge.className = 'skill-pill';
@@ -151,12 +175,14 @@ export class HudUI {
       this.coffeeVignette,
       this.plungerOverlay,
       this.crosshair,
+      this.timerPill,
       this.scoreBadge,
       this.skillBadge,
       this.killFeed,
       this.statusBar,
       hpWrap,
       ammoWrap,
+      this.scoreboardOverlay,
       this.respawnOverlay
     );
     parent.appendChild(this.root);
@@ -212,6 +238,25 @@ export class HudUI {
     this.hpText.textContent = `${Math.ceil(snap.hp)} HP`;
 
     this.scoreBadge.textContent = `${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
+    this.timerPill.textContent = snap.roomLabel
+      ? `${formatMatchClock(snap.timeLeftSec)} · ${snap.roomLabel}`
+      : formatMatchClock(snap.timeLeftSec);
+    this.timerPill.classList.toggle('urgent', snap.timeLeftSec <= 30);
+
+    this.scoreboardOverlay.classList.toggle('hidden', !snap.showScoreboard);
+    if (snap.showScoreboard) {
+      this.scoreboardBody.innerHTML = snap.leaderboard
+        .map((e, idx) => {
+          const ch = getCharacterById(e.charId);
+          const isMe = e.id === snap.localId;
+          return `<div class="sb-row ${isMe ? 'me' : ''}">
+            <span class="sb-rank">#${idx + 1}</span>
+            <span class="sb-name">${ch.badgeEmoji} ${e.name}${e.isBot ? ' <small>[AI]</small>' : ''}</span>
+            <span class="sb-kd">${e.kills} 殺 / ${e.deaths} 亡</span>
+          </div>`;
+        })
+        .join('');
+    }
     this.skillBadge.textContent = `技能預留：${snap.character.skill.name}（${snap.character.skill.cooldownSec}s）`;
 
     const w = WEAPONS[snap.weaponIdx];

@@ -369,6 +369,7 @@ export class WeaponSystem {
   public reloadProgress = 0;
   public recoilPitchKick = 0;
   public screenShake = 0;
+  public onLocalFire?: (weaponIdx: number, origin: THREE.Vector3, dir: THREE.Vector3) => void;
 
   private readonly scene: THREE.Scene;
   private readonly vmScene: THREE.Scene;
@@ -553,6 +554,7 @@ export class WeaponSystem {
     this.camera.getWorldPosition(origin);
     this.camera.getWorldDirection(forward);
     const muzzleWorld = this.getPlayerWorldMuzzle(origin, forward, w);
+    this.onLocalFire?.(this.currentWeaponIdx, origin, forward);
 
     this.fireFromRay(
       attackerId,
