@@ -1,0 +1,28 @@
+# 任務清單：《動物×迷因大亂鬥》
+
+- [x] **Milestone 0：專案初始化**
+  - [x] 建立 `animal-meme-fps/` 資料夾與 `public/assets/` 預留目錄
+  - [x] 歸檔規格書至 `docs/Animal_Meme_Fps_Agent_Spec.md`
+  - [x] 建立 `.gitignore`、`implementation_plan.md`、`task.md`、`README.md`
+  - [x] 初始化 Git（預設分支 `main`）並完成初始提交
+- [ ] **Milestone 1：基礎專案、雙端控制與屋頂白盒**
+  - [ ] 初始化 Vite + TypeScript + Three.js（`base: './'`）
+  - [ ] 新增 `.github/workflows/deploy.yml`
+  - [ ] 實作 `SceneManager`、`Physics`、`ArenaBuilder`
+  - [ ] 實作 `PlayerController` 與 `TouchControlsUI`
+  - [ ] 驗證 `npm run build` 與無頭自動化檢查
+- [ ] **Milestone 2：五位角色、五把武器與 AI 機器人**
+  - [ ] 建立 `src/data/characters.ts` 與 `src/data/weapons.ts`
+  - [ ] 實作 `CharacterFactory` 與 `WeaponFactory`
+  - [ ] 實作 `AudioSynth` 與 3 種異常狀態 HUD 特效
+  - [ ] 實作 `BotManager`
+- [ ] **Milestone 3：Trystero 多人連線與對戰循環**
+  - [ ] 實作 `NetworkManager`（P2P、20Hz 插值、Host 接管）
+  - [ ] 實作 `MatchManager`、`LobbyUI`、`HudUI`
+  - [ ] 雙分頁連線驗收
+- [ ] **Milestone 4：GLB 熱插拔介面與效能壓測**
+  - [ ] 實作 `AssetManager`（Draco/Meshopt＋程式化備援）
+  - [ ] Draw Calls / DPR / 資源釋放檢查
+- [ ] **Milestone 5：文件與部署收尾**
+  - [ ] 補齊完整 `README.md`（部署教學與 GLB 替換規範）
+  - [ ] 視使用者確認推送至 GitHub 並啟用 GitHub Pages
