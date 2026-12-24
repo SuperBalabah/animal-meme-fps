@@ -570,6 +570,7 @@ export function buildRooftopArena(): ArenaResult {
     roughnessMap: floorSet.roughnessMap,
     bumpMap: floorSet.bumpMap,
     bumpScale: 0.032,
+    color: '#fff3e2', // Warm golden sunset tint over rooftop pavers
     roughness: 1.0,
     metalness: 0.02,
     envMapIntensity: 0.55,

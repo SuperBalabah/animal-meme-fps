@@ -44,9 +44,9 @@ export const CHARACTERS: CharacterConfig[] = [
     tagline: '死魚眼＋頭頂白毛巾',
     accentColor: '#7fb3d5',
     bodyColor: '#9b6f47',
-    handColor: '#8d623d',
-    sleeveColor: '#e8f1f5',
-    badgeEmoji: 'Cap',
+    handColor: '#7e5633',
+    sleeveColor: '#9b6f47',
+    badgeEmoji: '♨️',
     skill: {
       id: 'onsen_field',
       name: '溫泉領域',
