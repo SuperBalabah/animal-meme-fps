@@ -21,6 +21,7 @@ export class PlayerController {
   public yaw = -Math.PI * 0.75; // face toward arena center from spawn 0
   public pitch = -0.05;
   public sensitivity = 1.0;
+  public lookSpeedScale = 1.0;
   public modeSetting: ControlModeSetting = 'auto';
   public active = false;
 
@@ -68,7 +69,7 @@ export class PlayerController {
       },
       onLookDelta: (dx, dy) => {
         if (!this.active) return;
-        const scale = 0.0042 * this.sensitivity;
+        const scale = 0.0042 * this.sensitivity * this.lookSpeedScale;
         this.yaw -= dx * scale;
         this.pitch = THREE.MathUtils.clamp(this.pitch - dy * scale, -MAX_PITCH, MAX_PITCH);
       },

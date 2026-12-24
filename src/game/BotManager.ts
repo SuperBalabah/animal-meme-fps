@@ -1,0 +1,324 @@
+import * as THREE from 'three';
+import { CHARACTERS, CharacterId } from '../data/characters';
+import { StatusEffectType, WEAPONS } from '../data/weapons';
+import { createPlayerBody, PhysicsBody, PhysicsWorld } from '../engine/Physics';
+import { buildCharacterRig, CharacterRig } from './CharacterFactory';
+import { buildWeaponViewModel, CombatTarget, WeaponSystem } from './WeaponFactory';
+
+export interface BotEntity {
+  id: string;
+  name: string;
+  charId: CharacterId;
+  weaponIdx: number;
+  body: PhysicsBody;
+  rig: CharacterRig;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnTimer: number;
+  flashTimer: number;
+  slowTimer: number;
+  jitterTimer: number;
+  waypoint: THREE.Vector3;
+  waypointTimer: number;
+  fireCooldown: number;
+  strafeSign: number;
+  strafeTimer: number;
+  stuckTimer: number;
+  lastPos: THREE.Vector3;
+  phaseSeed: number;
+  lastAttackerId: string;
+  lastAttackerName: string;
+  yaw: number;
+}
+
+const WAYPOINTS = [
+  new THREE.Vector3(0, 0, -5),
+  new THREE.Vector3(0, 0, 5),
+  new THREE.Vector3(-8, 0, 0),
+  new THREE.Vector3(8, 0, 0),
+  new THREE.Vector3(-12, 0, -6),
+  new THREE.Vector3(12, 0, 6),
+  new THREE.Vector3(14, 0, -10),
+  new THREE.Vector3(-14, 0, 10),
+  new THREE.Vector3(-11.5, 3.2, -13),
+  new THREE.Vector3(11.5, 3.2, 13),
+];
+
+export class BotManager {
+  public readonly bots: BotEntity[] = [];
+  private readonly scene: THREE.Scene;
+  private readonly physics: PhysicsWorld;
+  private readonly pickFarthestSpawn: (enemies: THREE.Vector3[]) => THREE.Vector3;
+
+  constructor(
+    scene: THREE.Scene,
+    physics: PhysicsWorld,
+    pickFarthestSpawn: (enemies: THREE.Vector3[]) => THREE.Vector3
+  ) {
+    this.scene = scene;
+    this.physics = physics;
+    this.pickFarthestSpawn = pickFarthestSpawn;
+  }
+
+  public spawnBots(count: number, excludeCharId: CharacterId, spawnPoints: THREE.Vector3[]): void {
+    this.clear();
+    const pool = CHARACTERS.filter((c) => c.id !== excludeCharId);
+    const total = Math.max(0, Math.min(5, count));
+
+    for (let i = 0; i < total; i++) {
+      const char = pool[i % pool.length];
+      const spawn = spawnPoints[(i + 1) % spawnPoints.length].clone();
+      const body = createPlayerBody(spawn);
+      const rig = buildCharacterRig(char.id, char.name, true);
+      rig.root.position.copy(spawn);
+
+      const weaponIdx = i % WEAPONS.length;
+      const gun = buildWeaponViewModel(WEAPONS[weaponIdx].id);
+      gun.scale.setScalar(0.85);
+      gun.position.set(0.02, -0.34, 0.06);
+      gun.rotation.x = -Math.PI / 2;
+      rig.rightArm.add(gun);
+
+      this.scene.add(rig.root);
+      this.bots.push({
+        id: `bot_${i}`,
+        name: char.name,
+        charId: char.id,
+        weaponIdx,
+        body,
+        rig,
+        hp: 100,
+        maxHp: 100,
+        alive: true,
+        respawnTimer: 0,
+        flashTimer: 0,
+        slowTimer: 0,
+        jitterTimer: 0,
+        waypoint: WAYPOINTS[i % WAYPOINTS.length].clone(),
+        waypointTimer: 2 + Math.random() * 3,
+        fireCooldown: 1.4 + Math.random() * 1.8,
+        strafeSign: Math.random() > 0.5 ? 1 : -1,
+        strafeTimer: 1.5 + Math.random() * 2,
+        stuckTimer: 0,
+        lastPos: spawn.clone(),
+        phaseSeed: i * 1.7,
+        lastAttackerId: '',
+        lastAttackerName: '',
+        yaw: 0,
+      });
+    }
+  }
+
+  public getTargets(): CombatTarget[] {
+    return this.bots.map((b) => ({
+      id: b.id,
+      name: b.name,
+      pos: b.body.pos,
+      radius: 0.48,
+      height: 1.72,
+      alive: b.alive,
+    }));
+  }
+
+  public applyHit(
+    targetId: string,
+    damage: number,
+    knockback: THREE.Vector3,
+    effect: StatusEffectType,
+    durationMs: number,
+    attackerId: string,
+    attackerName: string
+  ): { killed: boolean; bot?: BotEntity } {
+    const bot = this.bots.find((b) => b.id === targetId);
+    if (!bot || !bot.alive) return { killed: false };
+
+    if (knockback.lengthSq() > 0.01) {
+      this.physics.applyKnockback(bot.body, knockback);
+    }
+    if (effect === 'slow_staple') bot.slowTimer = Math.max(bot.slowTimer, durationMs / 1000);
+    if (effect === 'coffee_jitter') bot.jitterTimer = Math.max(bot.jitterTimer, durationMs / 1000);
+
+    if (damage <= 0) return { killed: false, bot };
+
+    bot.hp = Math.max(0, bot.hp - damage);
+    bot.flashTimer = 0.14;
+    bot.lastAttackerId = attackerId;
+    bot.lastAttackerName = attackerName;
+    bot.rig.updateHealthBar(bot.hp, bot.maxHp);
+    bot.rig.setFlash(true);
+
+    if (bot.hp <= 0) {
+      bot.alive = false;
+      bot.respawnTimer = 3.0;
+      bot.rig.root.visible = false;
+      return { killed: true, bot };
+    }
+    return { killed: false, bot };
+  }
+
+  public update(
+    dt: number,
+    playerTarget: CombatTarget,
+    weaponSystem: WeaponSystem,
+    onBotFallDeath: (bot: BotEntity) => void
+  ): void {
+    const allTargets: CombatTarget[] = [playerTarget, ...this.getTargets()];
+    const activePositions: THREE.Vector3[] = playerTarget.alive ? [playerTarget.pos.clone()] : [];
+    for (const b of this.bots) if (b.alive) activePositions.push(b.body.pos.clone());
+
+    for (const bot of this.bots) {
+      if (!bot.alive) {
+        bot.respawnTimer -= dt;
+        if (bot.respawnTimer <= 0) {
+          const sp = this.pickFarthestSpawn(activePositions);
+          bot.body.pos.copy(sp);
+          bot.body.vel.set(0, 0, 0);
+          bot.body.grounded = false;
+          bot.hp = bot.maxHp;
+          bot.alive = true;
+          bot.slowTimer = 0;
+          bot.jitterTimer = 0;
+          bot.flashTimer = 0;
+          bot.rig.setFlash(false);
+          bot.rig.updateHealthBar(bot.hp, bot.maxHp);
+          bot.rig.root.visible = true;
+          bot.rig.root.position.copy(sp);
+          bot.fireCooldown = 1.4 + Math.random() * 1.2;
+        }
+        continue;
+      }
+
+      if (bot.flashTimer > 0) {
+        bot.flashTimer -= dt;
+        if (bot.flashTimer <= 0) bot.rig.setFlash(false);
+      }
+      if (bot.slowTimer > 0) bot.slowTimer = Math.max(0, bot.slowTimer - dt);
+      if (bot.jitterTimer > 0) bot.jitterTimer = Math.max(0, bot.jitterTimer - dt);
+
+      bot.strafeTimer -= dt;
+      if (bot.strafeTimer <= 0) {
+        bot.strafeTimer = 1.4 + Math.random() * 2.2;
+        bot.strafeSign *= -1;
+      }
+
+      bot.waypointTimer -= dt;
+      const distToWp = Math.hypot(bot.waypoint.x - bot.body.pos.x, bot.waypoint.z - bot.body.pos.z);
+      if (bot.waypointTimer <= 0 || distToWp < 2.2) {
+        bot.waypoint.copy(WAYPOINTS[Math.floor(Math.random() * WAYPOINTS.length)]);
+        bot.waypointTimer = 3.5 + Math.random() * 3.5;
+      }
+
+      // Focus player if alive, else nearest bot
+      let focus: CombatTarget | null = playerTarget.alive ? playerTarget : null;
+      let focusDist = focus ? focus.pos.distanceTo(bot.body.pos) : Infinity;
+
+      const desiredSpeedMult =
+        (bot.slowTimer > 0 ? 0.65 : 1.0) * (bot.jitterTimer > 0 ? 1.25 : 1.0) * 0.72;
+
+      let wishX = 0;
+      let wishZ = 0;
+      if (focus && focusDist < 22) {
+        const dx = focus.pos.x - bot.body.pos.x;
+        const dz = focus.pos.z - bot.body.pos.z;
+        const len = Math.max(0.01, Math.hypot(dx, dz));
+        const fx = dx / len;
+        const fz = dz / len;
+        // Strafe around target, keep comfortable mid-range
+        const approach = focusDist > 11 ? 0.65 : focusDist < 5.5 ? -0.45 : 0;
+        wishX = fx * approach - fz * bot.strafeSign * 0.85;
+        wishZ = fz * approach + fx * bot.strafeSign * 0.85;
+        bot.yaw = Math.atan2(dx, dz);
+      } else {
+        const dx = bot.waypoint.x - bot.body.pos.x;
+        const dz = bot.waypoint.z - bot.body.pos.z;
+        const len = Math.max(0.01, Math.hypot(dx, dz));
+        wishX = dx / len;
+        wishZ = dz / len;
+        bot.yaw = Math.atan2(dx, dz);
+      }
+
+      // Jump if stuck against a crate or wall
+      const moved = bot.body.pos.distanceTo(bot.lastPos);
+      bot.lastPos.copy(bot.body.pos);
+      if (moved < dt * 0.6) {
+        bot.stuckTimer += dt;
+      } else {
+        bot.stuckTimer = 0;
+      }
+      const jumpPressed = bot.stuckTimer > 0.55 || (Math.random() < 0.004 && bot.body.grounded);
+      if (bot.stuckTimer > 0.55) {
+        bot.stuckTimer = 0;
+        bot.strafeSign *= -1;
+      }
+
+      let fellOff = false;
+      this.physics.step(
+        bot.body,
+        { wishX, wishZ, jumpPressed, sprinting: false, speedMultiplier: desiredSpeedMult },
+        dt,
+        () => {
+          fellOff = true;
+        }
+      );
+
+      if (fellOff) {
+        bot.alive = false;
+        bot.respawnTimer = 3.0;
+        bot.rig.root.visible = false;
+        onBotFallDeath(bot);
+        continue;
+      }
+
+      // Visual placement & animation
+      bot.rig.root.position.copy(bot.body.pos);
+      // Character models face +Z in local space
+      bot.rig.root.rotation.y = bot.yaw;
+      const hSpeed = Math.hypot(bot.body.vel.x, bot.body.vel.z);
+      bot.rig.animate(dt, hSpeed, bot.phaseSeed);
+
+      // Periodic AI firing when within line-of-sight range
+      if (focus && focusDist < 26) {
+        bot.fireCooldown -= dt;
+        if (bot.fireCooldown <= 0) {
+          const weapon = WEAPONS[bot.weaponIdx];
+          bot.fireCooldown = Math.max(1.15, weapon.fireRateMs / 1000 + 1.15 + Math.random() * 1.1);
+          const origin = new THREE.Vector3(
+            bot.body.pos.x,
+            bot.body.pos.y + 1.25,
+            bot.body.pos.z
+          );
+          const aim = new THREE.Vector3(
+            focus.pos.x + (Math.random() - 0.5) * 1.6,
+            focus.pos.y + 1.0 + (Math.random() - 0.5) * 0.7,
+            focus.pos.z + (Math.random() - 0.5) * 1.6
+          );
+          const dir = aim.sub(origin).normalize();
+          const distScale = Math.max(0.18, 1 - focusDist / 38);
+          weaponSystem.fireFromRay(
+            bot.id,
+            bot.name,
+            origin,
+            dir,
+            weapon,
+            allTargets,
+            1.0,
+            distScale * 0.65
+          );
+        }
+      }
+    }
+  }
+
+  public clear(): void {
+    for (const bot of this.bots) {
+      this.scene.remove(bot.rig.root);
+      bot.rig.dispose();
+    }
+    this.bots.length = 0;
+  }
+
+  public dispose(): void {
+    this.clear();
+  }
+}

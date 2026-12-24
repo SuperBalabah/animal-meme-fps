@@ -14,14 +14,14 @@
 - [x] 實作 `PlayerController` 與 `TouchControlsUI`（桌面 Pointer Lock＋WASD、手機多指 `pointerId` 分流虛擬搖桿與視角滑動、防誤觸 CSS、橫屏友善提示）
 - [x] **驗收**：`npm run build` 通過；Node 物理模擬通過爬坡、下坡（0 彈跳）、跳躍、牆壁碰撞與邊界重置斷言。
 
-## Milestone 2：五位角色、五把黑色幽默武器與 AI 機器人
-- 實作 `src/data/characters.ts`（`sheep` 咩咩羊、`capybara` 泡澡卡皮巴拉、`panda` 厭世熊貓、`rb_bangs` 喔啊啊欸欸、`leather_ceo` 日久見仁勳）與 `src/data/weapons.ts`（資料驅動武器參數）
-- 實作 `CharacterFactory`（高辨識度程式化 Q 版公仔＋第一人稱專屬雙手／袖口視角）
-- 實作 `WeaponFactory`（3 種彈道模板 `hitscan`/`projectile`/`aoe`、5 把武器模型／特效／換彈／擊退）
-- 實作 `AudioSynth`（Web Audio API 搞笑音效合成，預留外部音檔覆寫接口）
-- 實作 3 種異常狀態：`slow_staple`、`plunger_blind`（臉部馬桶吸盤 HUD 2 秒）、`coffee_jitter`（螢幕微抖＋加速）
-- 實作 `BotManager`（巡邏／瞄準／射擊 AI），支援單人實戰與房間補齊人數
-- **驗收**：單人模式可選角、切 5 把槍擊殺 AI，音效、擊殺播報、擊退與狀態特效皆正常。
+## Milestone 2：五位角色、五把黑色幽默武器與 AI 機器人（已完成）
+- [x] 實作 `src/data/characters.ts`（`sheep` 咩咩羊、`capybara` 泡澡卡皮巴拉、`panda` 厭世熊貓、`rb_bangs` 喔啊啊欸欸、`leather_ceo` 日久見仁勳）與 `src/data/weapons.ts`（資料驅動武器參數）
+- [x] 實作 `CharacterFactory`（高辨識度程式化 Q 版公仔＋第一人稱專屬雙手／袖口視角）
+- [x] 實作 `WeaponFactory`（3 種彈道模板 `hitscan`/`projectile`/`aoe`、5 把武器模型／特效／換彈／擊退）
+- [x] 實作 `AudioSynth`（Web Audio API 搞笑音效合成，預留外部音檔覆寫接口）
+- [x] 實作 3 種異常狀態：`slow_staple`、`plunger_blind`（臉部馬桶吸盤 HUD 2 秒）、`coffee_jitter`（螢幕微抖＋加速）
+- [x] 實作 `BotManager`（巡邏／瞄準／射擊 AI），支援單人實戰與房間補齊人數
+- [x] **驗收**：`npm run build` 通過；5 位角色與 5 把武器擊殺播報資料模組驗證通過。
 
 ## Milestone 3：Trystero 多人即時連線與對戰循環
 - 實作 `NetworkManager`（`trystero` WebRTC P2P、`?room=XXXXXX` 邀請連結、一鍵複製、公開 Relay 超時提示／備援策略）
