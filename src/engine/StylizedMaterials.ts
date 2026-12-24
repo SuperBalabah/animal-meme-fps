@@ -11,6 +11,7 @@ let sharedClayBump: THREE.CanvasTexture | null = null;
 let sharedCoffeeSleeve: THREE.CanvasTexture | null = null;
 let sharedToonGradient: THREE.DataTexture | null = null;
 let sharedContactAO: THREE.CanvasTexture | null = null;
+let sharedFootShadow: THREE.CanvasTexture | null = null;
 const faceDecalCache = new Map<string, THREE.CanvasTexture>();
 
 const OUTLINE_COLOR = new THREE.Color('#1f2235');
@@ -964,6 +965,22 @@ export function getContactAOTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Soft circular contact shadow placed right under character feet for grounded toy weight! */
+export function getFootShadowTexture(): THREE.CanvasTexture {
+  if (sharedFootShadow) return sharedFootShadow;
+  const [canvas, ctx] = makeCanvas(64, 64);
+  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  g.addColorStop(0, 'rgba(20,22,42,0.46)');
+  g.addColorStop(0.55, 'rgba(20,22,42,0.22)');
+  g.addColorStop(1, 'rgba(20,22,42,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.userData.shared = true;
+  sharedFootShadow = tex;
+  return tex;
+}
+
 /** Crisp painted ramp chevron arrow decal guiding eyes upward toward 2nd-floor decks! */
 export function createChevronArrowTexture(color = '#ffd43b'): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(128, 256);
@@ -1109,42 +1126,37 @@ export function getFaceDecalTexture(
     ctx.quadraticCurveTo(139, 182, 150, 168);
     ctx.stroke();
   } else if (style === 'capybara') {
-    ctx.fillStyle = 'rgba(255, 130, 120, 0.25)';
+    // Ultra-iconic deadpan sleepy half-lidded eyes positioned cleanly ABOVE the snout!
+    ctx.fillStyle = 'rgba(255, 130, 120, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(54, 154, 22, 11, 0, 0, Math.PI * 2);
-    ctx.ellipse(202, 154, 22, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(50, 126, 20, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(206, 126, 20, 11, 0, 0, Math.PI * 2);
     ctx.fill();
 
     [76, 180].forEach((cx) => {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.ellipse(cx, 122, 20, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, 102, 20, 11, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1f1914';
       ctx.beginPath();
-      ctx.ellipse(cx, 124, 12, 9, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, 104, 11, 8, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#7c5332';
-      ctx.fillRect(cx - 24, 104, 48, 18);
-      ctx.strokeStyle = '#2a1d14';
+      // Catchlight dot
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx - 4, 101, 3, 0, Math.PI * 2);
+      ctx.fill();
+      // Heavy unbothered eyelid
+      ctx.fillStyle = '#8b603b';
+      ctx.fillRect(cx - 24, 84, 48, 17);
+      ctx.strokeStyle = '#261a12';
       ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.moveTo(cx - 24, 121);
-      ctx.lineTo(cx + 24, 121);
+      ctx.moveTo(cx - 24, 100);
+      ctx.lineTo(cx + 24, 100);
       ctx.stroke();
     });
-    ctx.fillStyle = '#3d281a';
-    ctx.beginPath();
-    ctx.ellipse(110, 156, 7, 10, -0.3, 0, Math.PI * 2);
-    ctx.ellipse(146, 156, 7, 10, 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#3d281a';
-    ctx.lineWidth = 6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(100, 186);
-    ctx.lineTo(156, 186);
-    ctx.stroke();
   } else if (style === 'panda') {
     ctx.fillStyle = '#1e222b';
     ctx.save();
@@ -1261,6 +1273,10 @@ export function disposeSharedStylizedResources(): void {
   if (sharedContactAO) {
     sharedContactAO.dispose();
     sharedContactAO = null;
+  }
+  if (sharedFootShadow) {
+    sharedFootShadow.dispose();
+    sharedFootShadow = null;
   }
   faceDecalCache.forEach((t) => t.dispose());
   faceDecalCache.clear();

@@ -126,93 +126,98 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
     addToonOutline(band, 0.007);
     g.add(band);
 
-    const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), toonMat('#ffe033'));
-    duckHead.position.set(0, 0.015, -0.56);
+    const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), toonMat('#ffe033'));
+    duckHead.position.set(-0.02, 0.068, -0.53);
     addToonOutline(duckHead, 0.007);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.082, 10), toonMat('#ff7b1c'));
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.09, 10), toonMat('#ff7b1c'));
     beak.rotation.x = -Math.PI / 2;
-    beak.position.set(0, 0.004, -0.66);
+    beak.position.set(-0.02, 0.056, -0.635);
     addToonOutline(beak, 0.006);
     const eyeMat = toonMat('#1e222b');
-    [-0.038, 0.038].forEach((ex) => {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), eyeMat);
-      e.position.set(ex, 0.048, -0.625);
+    [-0.06, 0.02].forEach((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), eyeMat);
+      e.position.set(ex, 0.102, -0.595);
       g.add(e);
     });
-    g.add(duckHead, beak);
+    // Cute duck crest tuft peeking right above the launcher rim in FPS view!
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), toonMat('#ffea70'));
+    tuft.position.set(-0.02, 0.155, -0.53);
+    g.add(duckHead, beak, tuft);
   } else if (weaponId === 'stapler_smg') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.052, 0.5), toyMat('#d8dee6', { roughness: 0.26, metalness: 0.85, bump: false }));
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.052, 0.5), toyMat('#dce2ea', { roughness: 0.24, metalness: 0.88, bump: false }));
     base.position.set(0, -0.042, -0.18);
     addToonOutline(base, 0.007);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.025, 0.4), toyMat('#94a3b8', { roughness: 0.28, metalness: 0.85, bump: false }));
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.025, 0.4), toyMat('#9aa6b5', { roughness: 0.26, metalness: 0.88, bump: false }));
     rail.position.set(0, -0.008, -0.18);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.088, 0.47), toyMat('#2b7de9', { roughness: 0.36, metalness: 0.14 }));
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.088, 0.47), toonMat('#2b8aff'));
     top.position.set(0, 0.032, -0.16);
     top.rotation.x = -0.04;
     addToonOutline(top, 0.007);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.018, 0.11), toyMat('#ffd43b', { roughness: 0.45 }));
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.02, 0.12), toonMat('#ffd43b'));
     stripe.position.set(0, 0.055, -0.32);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.16, 0.1), toyMat('#282e3a', { roughness: 0.72 }));
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.16, 0.1), toonMat('#252d40'));
     grip.position.set(0, -0.12, -0.02);
     grip.rotation.x = 0.2;
     addToonOutline(grip, 0.007);
     g.add(base, rail, top, stripe, grip);
   } else if (weaponId === 'megaphone_shotgun') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.28), toyMat('#f6f8fa', { roughness: 0.45 }));
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.28), toonMat('#fff8f0'));
     body.position.set(0, -0.02, -0.08);
     addToonOutline(body, 0.007);
-    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.062, 0.44, 20, 1, true), toyMat('#ff5a5f', { roughness: 0.42 }));
-    cone.material.side = THREE.DoubleSide;
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.175, 0.062, 0.44, 20, 1, true),
+      toonMat('#ff565c', { side: THREE.DoubleSide })
+    );
     cone.rotation.x = Math.PI / 2;
     cone.position.set(0, 0, -0.39);
-    const coneStripe = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.016, 8, 20), toyMat('#ffffff', { roughness: 0.45 }));
+    const coneStripe = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.018, 8, 20), toonMat('#ffffff'));
     coneStripe.position.set(0, 0, -0.38);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.02, 8, 20), toyMat('#fff5f5', { roughness: 0.42 }));
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.022, 8, 20), toonMat('#fff5f5'));
     rim.position.set(0, 0, -0.61);
     addToonOutline(rim, 0.007);
-    const centerCap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), toyMat('#2d3748', { roughness: 0.4, metalness: 0.3 }));
+    const centerCap = new THREE.Mesh(new THREE.SphereGeometry(0.054, 10, 8), toonMat('#253147'));
     centerCap.position.set(0, 0, -0.32);
     g.add(body, cone, coneStripe, rim, centerCap);
   } else if (weaponId === 'plunger_sniper') {
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.095, 0.56), toyMat('#7d5432', { roughness: 0.62 }));
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.095, 0.56), toonMat('#85542e'));
     stock.position.set(0, -0.03, -0.12);
     addToonOutline(stock, 0.007);
-    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.09, 0.07), toyMat('#e6b84c', { roughness: 0.28, metalness: 0.85, bump: false }));
+    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.09, 0.07), toyMat('#f2c04b', { roughness: 0.26, metalness: 0.88, bump: false }));
     clamp.position.set(0, -0.01, -0.36);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.56, 12), toyMat('#dfb884', { roughness: 0.58 }));
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.56, 12), toonMat('#e6be8a'));
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.01, -0.45);
     addToonOutline(barrel, 0.006);
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.24, 14), toyMat('#242a34', { roughness: 0.3, metalness: 0.7, bump: false }));
+    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.24, 14), toonMat('#242c3c'));
     scope.rotation.x = Math.PI / 2;
     scope.position.set(0, 0.09, -0.18);
     addToonOutline(scope, 0.006);
     const lens = new THREE.Mesh(new THREE.CircleGeometry(0.034, 12), new THREE.MeshBasicMaterial({ color: '#74c0fc' }));
     lens.position.set(0, 0.09, -0.305);
     lens.rotation.y = Math.PI;
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.118, 0.14, 16), toyMat('#e03131', { roughness: 0.36, bump: false }));
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.118, 0.14, 16), toonMat('#eb3333'));
     cup.rotation.x = Math.PI / 2;
     cup.position.set(0, 0.01, -0.75);
     addToonOutline(cup, 0.007);
-    const cupLip = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.015, 8, 16), toyMat('#c92a2a', { roughness: 0.35, bump: false }));
+    const cupLip = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.016, 8, 16), toonMat('#c92a2a'));
     cupLip.position.set(0, 0.01, -0.82);
     g.add(stock, clamp, barrel, scope, lens, cup, cupLip);
   } else {
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.094, 0.38, 18), toyMat('#faf3ea', { roughness: 0.72 }));
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.094, 0.38, 18), toonMat('#fff7ee'));
     drum.rotation.x = Math.PI / 2;
     drum.position.set(0, 0, -0.2);
     addToonOutline(drum, 0.008);
     const sleeve = new THREE.Mesh(
       new THREE.CylinderGeometry(0.116, 0.105, 0.15, 18),
-      new THREE.MeshStandardMaterial({ map: getCoffeeSleeveTexture(), roughness: 0.8 })
+      new THREE.MeshStandardMaterial({ map: getCoffeeSleeveTexture(), roughness: 0.78 })
     );
     sleeve.rotation.x = Math.PI / 2;
     sleeve.position.set(0, 0, -0.2);
-    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.126, 0.045, 18), toyMat('#352824', { roughness: 0.42 }));
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.126, 0.045, 18), toonMat('#382822'));
     lid.rotation.x = Math.PI / 2;
     lid.position.set(0, 0, -0.4);
     addToonOutline(lid, 0.007);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.22, 14), toyMat('#d4a359', { roughness: 0.32, metalness: 0.82, bump: false }));
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.22, 14), toyMat('#f2bd59', { roughness: 0.26, metalness: 0.88, bump: false }));
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, 0, -0.5);
     addToonOutline(tube, 0.006);
