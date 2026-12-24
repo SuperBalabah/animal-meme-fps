@@ -1071,3 +1071,110 @@ body,
 .result-board .sb-rank {
   color: var(--accent-dark);
 }
+
+/* --- Two-Team 3v3 Slots Lobby & Scoreboard --- */
+.t-red { color: #ff8787; }
+.t-blue { color: #74c0fc; }
+.t-sep { opacity: 0.45; margin: 0 4px; }
+
+.sb-team-head {
+  font-size: 12px;
+  font-weight: 900;
+  padding: 4px 8px;
+  border-radius: 7px;
+  margin-top: 6px;
+}
+.sb-team-head.red { background: rgba(255, 92, 77, 0.28); color: #ffa8a8; }
+.sb-team-head.blue { background: rgba(51, 154, 240, 0.28); color: #a5d8ff; }
+
+.result-board .sb-team-head.red { background: #ffe3e3; color: #c92a2a; }
+.result-board .sb-team-head.blue { background: #e7f5ff; color: #1971c2; }
+
+.team-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.team-col {
+  border-radius: 12px;
+  padding: 8px;
+  display: grid;
+  gap: 5px;
+}
+
+.team-col.red {
+  background: #fff5f5;
+  border: 1.5px solid #ffc9c9;
+}
+
+.team-col.blue {
+  background: #e7f5ff;
+  border: 1.5px solid #a5d8ff;
+}
+
+.team-col-title {
+  font-size: 12px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.team-col.red .team-col-title { color: #c92a2a; }
+.team-col.blue .team-col-title { color: #1971c2; }
+
+.slot-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #dbe4ee;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.slot-item.me {
+  border-color: var(--accent);
+  background: #fff4ec;
+}
+
+.slot-main-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-mini-btn {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  border-radius: 6px;
+  padding: 2px 5px;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.slot-mini-btn.ai {
+  background: #1d4e89;
+  border-color: #1d4e89;
+  color: #fff;
+}
+
+.slot-mini-btn.open {
+  background: #fff;
+  border-style: dashed;
+}

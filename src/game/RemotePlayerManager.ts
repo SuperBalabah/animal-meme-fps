@@ -4,10 +4,12 @@ import { WEAPONS } from '../data/weapons';
 import { type AssetManager, type LoadedCharacterGLB } from '../engine/AssetManager';
 import type { AnimCode, HelloPacket, StatePacket } from '../net/NetworkManager';
 import { buildCharacterRig, type CharacterRig } from './CharacterFactory';
+import { getTeamColor, getTeamLabel, type TeamId } from './TeamConfig';
 import { buildWeaponViewModel, type CombatTarget } from './WeaponFactory';
 
 export interface RemotePlayerEntity {
   id: string;
+  team: TeamId;
   name: string;
   charId: CharacterId;
   weaponIdx: number;
@@ -46,17 +48,17 @@ export class RemotePlayerManager {
     this.assets = assets ?? null;
   }
 
-  public upsertHello(peerId: string, hello: HelloPacket): RemotePlayerEntity {
+  public upsertHello(peerId: string, hello: HelloPacket, team: TeamId = 'none'): RemotePlayerEntity {
     const existing = this.peers.get(peerId);
     if (existing) {
-      if (existing.charId !== hello.c || existing.name !== hello.n) {
+      if (existing.charId !== hello.c || existing.name !== hello.n || existing.team !== team) {
         const savedPos = existing.renderPos.clone();
         const savedTarget = existing.targetPos.clone();
         const savedYaw = existing.renderYaw;
         const savedHp = existing.hp;
         const savedAlive = existing.alive;
         this.remove(peerId);
-        const rebuilt = this.createEntity(peerId, hello);
+        const rebuilt = this.createEntity(peerId, hello, team);
         rebuilt.renderPos.copy(savedPos);
         rebuilt.targetPos.copy(savedTarget);
         rebuilt.renderYaw = savedYaw;
@@ -71,12 +73,19 @@ export class RemotePlayerManager {
       this.setWeapon(existing, hello.w);
       return existing;
     }
-    return this.createEntity(peerId, hello);
+    return this.createEntity(peerId, hello, team);
   }
 
-  private createEntity(peerId: string, hello: HelloPacket): RemotePlayerEntity {
+  public setTeam(peerId: string, team: TeamId): void {
+    const existing = this.peers.get(peerId);
+    if (!existing || existing.team === team) return;
+    this.upsertHello(peerId, { n: existing.name, c: existing.charId, w: existing.weaponIdx }, team);
+  }
+
+  private createEntity(peerId: string, hello: HelloPacket, team: TeamId): RemotePlayerEntity {
     const cfg = getCharacterById(hello.c);
-    const rig = buildCharacterRig(hello.c, hello.n || cfg.name, true);
+    const label = team !== 'none' ? `[${getTeamLabel(team)[0]}] ${hello.n || cfg.name}` : hello.n || cfg.name;
+    const rig = buildCharacterRig(hello.c, label, true, getTeamColor(team));
     const weaponIdx = Math.max(0, Math.min(WEAPONS.length - 1, hello.w || 0));
     const gun = this.buildMountedGun(weaponIdx);
     rig.rightArm.add(gun);
@@ -85,6 +94,7 @@ export class RemotePlayerManager {
 
     const entity: RemotePlayerEntity = {
       id: peerId,
+      team,
       name: hello.n || cfg.name,
       charId: hello.c,
       weaponIdx,
@@ -207,6 +217,7 @@ export class RemotePlayerManager {
       list.push({
         id: p.id,
         name: p.name,
+        team: p.team,
         pos: p.renderPos,
         radius: 0.48,
         height: 1.72,

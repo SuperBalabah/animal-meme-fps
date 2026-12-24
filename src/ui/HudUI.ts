@@ -1,12 +1,17 @@
 import { CharacterConfig, getCharacterById } from '../data/characters';
 import { WEAPONS, WeaponConfig } from '../data/weapons';
 import { formatMatchClock, type ScoreEntry } from '../game/MatchManager';
+import type { GameMode, TeamId } from '../game/TeamConfig';
 
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
   kills: number;
   deaths: number;
+  gameMode: GameMode;
+  localTeam: TeamId;
+  redScore: number;
+  blueScore: number;
   timeLeftSec: number;
   roomLabel: string;
   leaderboard: ScoreEntry[];
@@ -238,24 +243,38 @@ export class HudUI {
     this.hpText.textContent = `${Math.ceil(snap.hp)} HP`;
 
     this.scoreBadge.textContent = `${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
-    this.timerPill.textContent = snap.roomLabel
-      ? `${formatMatchClock(snap.timeLeftSec)} · ${snap.roomLabel}`
-      : formatMatchClock(snap.timeLeftSec);
+    const clock = formatMatchClock(snap.timeLeftSec);
+    if (snap.gameMode === 'team') {
+      this.timerPill.innerHTML = `<span class="t-red">紅 ${snap.redScore}</span> <span class="t-sep">|</span> ${clock} <span class="t-sep">|</span> <span class="t-blue">${snap.blueScore} 藍</span>`;
+    } else {
+      this.timerPill.textContent = snap.roomLabel ? `${clock} · ${snap.roomLabel}` : clock;
+    }
     this.timerPill.classList.toggle('urgent', snap.timeLeftSec <= 30);
 
     this.scoreboardOverlay.classList.toggle('hidden', !snap.showScoreboard);
     if (snap.showScoreboard) {
-      this.scoreboardBody.innerHTML = snap.leaderboard
-        .map((e, idx) => {
-          const ch = getCharacterById(e.charId);
-          const isMe = e.id === snap.localId;
-          return `<div class="sb-row ${isMe ? 'me' : ''}">
-            <span class="sb-rank">#${idx + 1}</span>
-            <span class="sb-name">${ch.badgeEmoji} ${e.name}${e.isBot ? ' <small>[AI]</small>' : ''}</span>
-            <span class="sb-kd">${e.kills} 殺 / ${e.deaths} 亡</span>
-          </div>`;
-        })
-        .join('');
+      const renderRows = (list: ScoreEntry[]) =>
+        list
+          .map((e, idx) => {
+            const ch = getCharacterById(e.charId);
+            const isMe = e.id === snap.localId;
+            return `<div class="sb-row ${isMe ? 'me' : ''}">
+              <span class="sb-rank">#${idx + 1}</span>
+              <span class="sb-name">${ch.badgeEmoji} ${e.name}${e.isBot ? ' <small>[AI]</small>' : ''}</span>
+              <span class="sb-kd">${e.kills} 殺 / ${e.deaths} 亡</span>
+            </div>`;
+          })
+          .join('');
+      if (snap.gameMode === 'team') {
+        const reds = snap.leaderboard.filter((e) => e.team === 'red');
+        const blues = snap.leaderboard.filter((e) => e.team === 'blue');
+        this.scoreboardBody.innerHTML = `
+          <div class="sb-team-head red">紅隊（${snap.redScore} 殺）</div>${renderRows(reds)}
+          <div class="sb-team-head blue">藍隊（${snap.blueScore} 殺）</div>${renderRows(blues)}
+        `;
+      } else {
+        this.scoreboardBody.innerHTML = renderRows(snap.leaderboard);
+      }
     }
     this.skillBadge.textContent = `技能預留：${snap.character.skill.name}（${snap.character.skill.cooldownSec}s）`;
 

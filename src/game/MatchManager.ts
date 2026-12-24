@@ -1,11 +1,13 @@
 import type { CharacterId } from '../data/characters';
 import type { MatchPhase, ScoreSync } from '../net/NetworkManager';
+import type { TeamId } from './TeamConfig';
 
 export interface ScoreEntry {
   id: string;
   name: string;
   charId: CharacterId;
   isBot: boolean;
+  team: TeamId;
   kills: number;
   deaths: number;
 }
@@ -24,15 +26,22 @@ export class MatchManager {
   public timeLeft = MATCH_DURATION_SEC;
   private readonly scores = new Map<string, ScoreEntry>();
 
-  public ensureEntry(id: string, name: string, charId: CharacterId, isBot = false): ScoreEntry {
+  public ensureEntry(
+    id: string,
+    name: string,
+    charId: CharacterId,
+    isBot = false,
+    team: TeamId = 'none'
+  ): ScoreEntry {
     const existing = this.scores.get(id);
     if (existing) {
       existing.name = name;
       existing.charId = charId;
       existing.isBot = isBot;
+      existing.team = team;
       return existing;
     }
-    const created: ScoreEntry = { id, name, charId, isBot, kills: 0, deaths: 0 };
+    const created: ScoreEntry = { id, name, charId, isBot, team, kills: 0, deaths: 0 };
     this.scores.set(id, created);
     return created;
   }
@@ -76,6 +85,14 @@ export class MatchManager {
     return false;
   }
 
+  public getTeamKills(team: 'red' | 'blue'): number {
+    let sum = 0;
+    this.scores.forEach((s) => {
+      if (s.team === team) sum += s.kills;
+    });
+    return sum;
+  }
+
   public getSortedLeaderboard(): ScoreEntry[] {
     return Array.from(this.scores.values()).sort((a, b) => {
       if (b.kills !== a.kills) return b.kills - a.kills;
@@ -90,6 +107,7 @@ export class MatchManager {
       n: s.name,
       c: s.charId,
       b: s.isBot,
+      tm: s.team,
       k: s.kills,
       d: s.deaths,
     }));
@@ -100,7 +118,7 @@ export class MatchManager {
     for (const item of list) {
       const mappedId = item.id === localId ? localId : item.id;
       keepIds.add(mappedId);
-      const entry = this.ensureEntry(mappedId, item.n, item.c, item.b);
+      const entry = this.ensureEntry(mappedId, item.n, item.c, item.b, item.tm ?? 'none');
       entry.kills = item.k;
       entry.deaths = item.d;
     }
