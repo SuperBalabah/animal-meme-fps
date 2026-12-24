@@ -5,12 +5,12 @@
   - [x] 歸檔規格書至 `docs/Animal_Meme_Fps_Agent_Spec.md`
   - [x] 建立 `.gitignore`、`implementation_plan.md`、`task.md`、`README.md`
   - [x] 初始化 Git（預設分支 `main`）並完成初始提交
-- [ ] **Milestone 1：基礎專案、雙端控制與屋頂白盒**
-  - [ ] 初始化 Vite + TypeScript + Three.js（`base: './'`）
-  - [ ] 新增 `.github/workflows/deploy.yml`
-  - [ ] 實作 `SceneManager`、`Physics`、`ArenaBuilder`
-  - [ ] 實作 `PlayerController` 與 `TouchControlsUI`
-  - [ ] 驗證 `npm run build` 與無頭自動化檢查
+- [x] **Milestone 1：基礎專案、雙端控制與屋頂白盒**
+  - [x] 初始化 Vite + TypeScript + Three.js（`base: './'`）
+  - [x] 新增 `.github/workflows/deploy.yml`
+  - [x] 實作 `SceneManager`、`Physics`、`ArenaBuilder`
+  - [x] 實作 `PlayerController` 與 `TouchControlsUI`
+  - [x] 驗證 `npm run build` 與物理／靜態資源檢查
 - [ ] **Milestone 2：五位角色、五把武器與 AI 機器人**
   - [ ] 建立 `src/data/characters.ts` 與 `src/data/weapons.ts`
   - [ ] 實作 `CharacterFactory` 與 `WeaponFactory`
