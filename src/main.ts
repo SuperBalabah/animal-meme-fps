@@ -80,7 +80,7 @@ function createApp(): void {
   hudTop.className = 'hud-top';
   const badge = document.createElement('div');
   badge.className = 'badge-pill';
-  badge.textContent = '屋頂大亂鬥｜卡通質感升級版';
+  badge.textContent = '屋頂大亂鬥｜夕陽祭典版';
 
   const hudActions = document.createElement('div');
   hudActions.className = 'hud-actions';
@@ -395,7 +395,7 @@ function createApp(): void {
     volLabel.textContent = `音效音量：${Math.round(val * 100)}%`;
   });
 
-  const respawnPlayerAt = (spawnPos = arena.spawnPoints[0], yaw = -Math.PI * 0.75) => {
+  const respawnPlayerAt = (spawnPos = arena.spawnPoints[0], yaw = Math.atan2(-spawnPos.x, -spawnPos.z) + Math.PI) => {
     playerBody.pos.copy(spawnPos);
     playerBody.vel.set(0, 0, 0);
     playerBody.grounded = false;

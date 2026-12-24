@@ -7,6 +7,7 @@ import {
   addToonOutline,
   disposeOwnedMaterialTextures,
   getCoffeeSleeveTexture,
+  toonMat,
   toyMat,
 } from '../engine/StylizedMaterials';
 import { buildFirstPersonHands } from './CharacterFactory';
@@ -107,32 +108,32 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
   g.name = `Weapon_${weaponId}`;
 
   if (weaponId === 'duck_bazooka') {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.098, 0.8, 16), toyMat('#4f6444', { roughness: 0.58 }));
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.098, 0.8, 16), toonMat('#507840'));
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, 0, -0.14);
     addToonOutline(tube, 0.008);
     g.add(tube);
 
-    const rearBell = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.128, 0.14, 16), toyMat('#3a4a32', { roughness: 0.6 }));
+    const rearBell = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.128, 0.14, 16), toonMat('#38572d'));
     rearBell.rotation.x = Math.PI / 2;
     rearBell.position.set(0, 0, 0.24);
     addToonOutline(rearBell, 0.008);
     g.add(rearBell);
 
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.09, 16), toyMat('#ffd43b', { roughness: 0.42 }));
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.09, 16), toonMat('#ffd43b'));
     band.rotation.x = Math.PI / 2;
     band.position.set(0, 0, -0.45);
     addToonOutline(band, 0.007);
     g.add(band);
 
-    const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), toyMat('#ffe033', { roughness: 0.34, bump: false }));
+    const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), toonMat('#ffe033'));
     duckHead.position.set(0, 0.015, -0.56);
     addToonOutline(duckHead, 0.007);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.082, 10), toyMat('#ff7b1c', { roughness: 0.38, bump: false }));
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.082, 10), toonMat('#ff7b1c'));
     beak.rotation.x = -Math.PI / 2;
     beak.position.set(0, 0.004, -0.66);
     addToonOutline(beak, 0.006);
-    const eyeMat = toyMat('#1e222b', { roughness: 0.2, bump: false });
+    const eyeMat = toonMat('#1e222b');
     [-0.038, 0.038].forEach((ex) => {
       const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), eyeMat);
       e.position.set(ex, 0.048, -0.625);
@@ -221,20 +222,20 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
   return g;
 }
 
-/** Upgraded vinyl-toy rubber duck projectile with normal-extruded cel outline & glossy beak/eyes. */
+/** Upgraded cel-shaded rubber duck projectile with normal-extruded outline. */
 function buildRubberDuckProjectile(): THREE.Group {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), toyMat('#ffe033', { roughness: 0.36, bump: false }));
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), toonMat('#ffe033'));
   body.scale.set(0.95, 0.82, 1.2);
   addToonOutline(body, 0.012);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), toyMat('#ffe033', { roughness: 0.36, bump: false }));
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), toonMat('#ffe033'));
   head.position.set(0, 0.18, -0.14);
   addToonOutline(head, 0.011);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 10), toyMat('#ff7b1c', { roughness: 0.38, bump: false }));
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 10), toonMat('#ff7b1c'));
   beak.rotation.x = -Math.PI / 2;
   beak.position.set(0, 0.16, -0.3);
   addToonOutline(beak, 0.009);
-  const eyeMat = toyMat('#1e222b', { roughness: 0.2, bump: false });
+  const eyeMat = toonMat('#1e222b');
   [-0.065, 0.065].forEach((ex) => {
     const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat);
     e.position.set(ex, 0.22, -0.26);

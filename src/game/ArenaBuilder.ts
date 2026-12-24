@@ -4,13 +4,21 @@ import { PhysicsWorld, Ramp } from '../engine/Physics';
 import {
   createACGrillTexture,
   createBarrierTextureSet,
+  createCenterCourtEmblemTexture,
+  createChevronArrowTexture,
   createCrateTextureSet,
   createDeckTileTextureSet,
   createParapetTextureSet,
+  createPlatformFacadeTextureSet,
+  createPosterTexture,
+  createRooftopSignTexture,
   createRooftopTileTextureSet,
   createSkylineWindowTexture,
+  createStripedAwningTexture,
   createVendingMachineTexture,
   createWoodPlankTextureSet,
+  getContactAOTexture,
+  toonMat,
   toyMat,
 } from '../engine/StylizedMaterials';
 
@@ -36,7 +44,6 @@ function mergeOrThrow(geos: THREE.BufferGeometry[], name: string): THREE.BufferG
   return merged;
 }
 
-/** Creates a world-positioned, optionally Y-rotated BoxGeometry with exact face-proportional UVs. */
 function makeBoxGeo(
   w: number,
   h: number,
@@ -51,7 +58,6 @@ function makeBoxGeo(
   const geo = new THREE.BoxGeometry(w, h, d);
   if (uvRepeatPerMeterU > 0 || uvRepeatPerMeterV > 0) {
     const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
-    // BoxGeometry face order: +x(d,h), -x(d,h), +y(w,d), -y(w,d), +z(w,h), -z(w,h)
     const faceDims: Array<[number, number]> = [
       [d, h],
       [d, h],
@@ -112,7 +118,7 @@ function addBoxMeshAndCollider(
   return mesh;
 }
 
-/** Collects 4 outer-edge hollow yellow trim strips strictly surrounding a platform top (never covering deckTex!). */
+/** 4-strip hollow outer yellow trim surrounding a platform top (never covers deckTex!). */
 function collectHollowPlatformTrim(
   out: THREE.BufferGeometry[],
   cx: number,
@@ -120,16 +126,89 @@ function collectHollowPlatformTrim(
   cz: number,
   w: number,
   d: number,
-  rimThick = 0.16,
-  rimHeight = 0.22
+  rimThick = 0.18,
+  rimHeight = 0.24
 ): void {
-  // Top flush at topY - 0.004 to guarantee zero overlap & zero Z-fighting against deckTex
   const y = topY - 0.004 - rimHeight / 2;
   const fullW = w + rimThick * 2;
   out.push(makeBoxGeo(fullW, rimHeight, rimThick, cx, y, cz - d / 2 - rimThick / 2));
   out.push(makeBoxGeo(fullW, rimHeight, rimThick, cx, y, cz + d / 2 + rimThick / 2));
   out.push(makeBoxGeo(rimThick, rimHeight, d, cx - w / 2 - rimThick / 2, y, cz));
   out.push(makeBoxGeo(rimThick, rimHeight, d, cx + w / 2 + rimThick / 2, y, cz));
+}
+
+/** Grounding contact-AO shadow skirt wrapping the base of a rectangular platform. */
+function addPlatformContactAO(group: THREE.Group, cx: number, cz: number, w: number, d: number): void {
+  const tex = getContactAOTexture();
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.78,
+  });
+  const s = 1.15;
+  const sides: Array<[number, number, number, number, number]> = [
+    [cx, cz + d / 2 + s / 2, w + s, s, 0],
+    [cx, cz - d / 2 - s / 2, w + s, s, Math.PI],
+    [cx + w / 2 + s / 2, cz, d, s, Math.PI / 2],
+    [cx - w / 2 - s / 2, cz, d, s, -Math.PI / 2],
+  ];
+  sides.forEach(([x, z, len, depth, rot]) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(len, depth), mat);
+    p.rotation.x = -Math.PI / 2;
+    p.rotation.z = rot;
+    p.position.set(x, 0.008, z);
+    group.add(p);
+  });
+}
+
+/** Corner architectural pilasters + bold poster decals turning blank platform slabs into lively facades! */
+function addPlatformArchitectureDetails(
+  group: THREE.Group,
+  cx: number,
+  cz: number,
+  w: number,
+  d: number,
+  pillarColor: string,
+  posters: Array<{ side: '+z' | '-z' | '+x' | '-x'; offset: number; variant: 'cup' | 'duck' | 'coffee' | 'capy' }>
+): void {
+  const pillarMat = toonMat(pillarColor);
+  const geos: THREE.BufferGeometry[] = [];
+  const corners = [
+    [-w / 2, -d / 2],
+    [w / 2, -d / 2],
+    [-w / 2, d / 2],
+    [w / 2, d / 2],
+  ];
+  corners.forEach(([ox, oz]) => {
+    geos.push(makeBoxGeo(0.56, PLATFORM_Y - 0.04, 0.56, cx + ox, (PLATFORM_Y - 0.04) / 2, cz + oz));
+  });
+  const pillars = new THREE.Mesh(mergeOrThrow(geos, 'platformPillars'), pillarMat);
+  pillars.castShadow = true;
+  pillars.receiveShadow = true;
+  group.add(pillars);
+
+  posters.forEach(({ side, offset, variant }) => {
+    const tex = createPosterTexture(variant);
+    const poster = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 1.94),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.04 })
+    );
+    const py = 1.62;
+    if (side === '+z') {
+      poster.position.set(cx + offset, py, cz + d / 2 + 0.025);
+    } else if (side === '-z') {
+      poster.position.set(cx + offset, py, cz - d / 2 - 0.025);
+      poster.rotation.y = Math.PI;
+    } else if (side === '+x') {
+      poster.position.set(cx + w / 2 + 0.025, py, cz + offset);
+      poster.rotation.y = Math.PI / 2;
+    } else {
+      poster.position.set(cx - w / 2 - 0.025, py, cz + offset);
+      poster.rotation.y = -Math.PI / 2;
+    }
+    group.add(poster);
+  });
 }
 
 function addRampMeshAndCollider(
@@ -166,12 +245,24 @@ function addRampMeshAndCollider(
   deck.receiveShadow = true;
   group.add(deck);
 
-  // Raised wooden side curbs for all ramp orientations
+  // Bright directional arrow strip lying on the ramp floor leading eyes upward!
+  const arrowTex = createChevronArrowTexture('#ffd43b');
+  const arrow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.7, 3.2),
+    new THREE.MeshBasicMaterial({ map: arrowTex, transparent: true, depthWrite: false, opacity: 0.9 })
+  );
+  const entryX = ramp.dir === '+x' ? ramp.minX - 1.8 : ramp.dir === '-x' ? ramp.maxX + 1.8 : (ramp.minX + ramp.maxX) / 2;
+  const entryZ = ramp.dir === '+z' ? ramp.minZ - 1.8 : ramp.dir === '-z' ? ramp.maxZ + 1.8 : (ramp.minZ + ramp.maxZ) / 2;
+  arrow.rotation.x = -Math.PI / 2;
+  arrow.rotation.z = ramp.dir === '+x' ? -Math.PI / 2 : ramp.dir === '-x' ? Math.PI / 2 : ramp.dir === '+z' ? Math.PI : 0;
+  arrow.position.set(entryX, 0.025, entryZ);
+  group.add(arrow);
+
   [-1, 1].forEach((side) => {
     const curb = new THREE.Mesh(
       isX
-        ? new THREE.BoxGeometry(slopeLen + 0.08, 0.36, 0.18)
-        : new THREE.BoxGeometry(0.18, 0.36, slopeLen + 0.08),
+        ? new THREE.BoxGeometry(slopeLen + 0.08, 0.36, 0.2)
+        : new THREE.BoxGeometry(0.2, 0.36, slopeLen + 0.08),
       curbMat
     );
     curb.position.set(
@@ -187,7 +278,6 @@ function addRampMeshAndCollider(
     group.add(curb);
   });
 
-  // Side support wedge
   const shape = new THREE.Shape();
   shape.moveTo(0, 0);
   shape.lineTo(run, 0);
@@ -218,32 +308,94 @@ function addRampMeshAndCollider(
   physics.addRamp(ramp);
 }
 
-/** Collects wooden pergola geometry into shared post & beam arrays (reduces 26 draw calls -> 2!). */
-function collectPergolaGeos(
+/** Collects wooden pergola geometry + adds vibrant striped cafe awning & glowing fairy bulbs! */
+function addPergolaCanopy(
+  group: THREE.Group,
   postOut: THREE.BufferGeometry[],
   beamOut: THREE.BufferGeometry[],
   cx: number,
   baseY: number,
   cz: number,
   w: number,
-  d: number
+  d: number,
+  stripeA: string,
+  stripeB: string
 ): void {
-  const h = 3.1;
+  const h = 3.15;
   [
     [-w / 2, -d / 2],
     [w / 2, -d / 2],
     [-w / 2, d / 2],
     [w / 2, d / 2],
   ].forEach(([ox, oz]) => {
-    postOut.push(makeBoxGeo(0.24, h, 0.24, cx + ox, baseY + h / 2, cz + oz));
+    postOut.push(makeBoxGeo(0.26, h, 0.26, cx + ox, baseY + h / 2, cz + oz));
   });
 
   [-d / 2, d / 2].forEach((oz) => {
-    beamOut.push(makeBoxGeo(w + 0.8, 0.22, 0.22, cx, baseY + h + 0.08, cz + oz));
+    beamOut.push(makeBoxGeo(w + 0.8, 0.24, 0.22, cx, baseY + h + 0.08, cz + oz));
   });
   for (let i = -3; i <= 3; i++) {
     beamOut.push(makeBoxGeo(0.16, 0.12, d + 0.9, cx + (i * w) / 6.5, baseY + h + 0.22, cz));
   }
+
+  // Bold striped fabric awning draped over the pergola top
+  const awningTex = createStripedAwningTexture(stripeA, stripeB, 8);
+  const awning = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.55, 0.1, d + 0.65),
+    new THREE.MeshToonMaterial({ map: awningTex, gradientMap: toonMat('#fff').gradientMap })
+  );
+  awning.position.set(cx, baseY + h + 0.34, cz);
+  awning.castShadow = true;
+  awning.receiveShadow = true;
+  group.add(awning);
+
+  // Cute glowing festoon string-light bulbs under front/back eaves
+  const bulbGeo = new THREE.SphereGeometry(0.1, 8, 6);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: '#fff3a8' });
+  const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, 14);
+  const dummy = new THREE.Object3D();
+  let idx = 0;
+  [-d / 2, d / 2].forEach((oz) => {
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6 - 0.5;
+      dummy.position.set(cx + t * (w - 0.2), baseY + h - 0.12 - Math.cos(t * Math.PI) * 0.18, cz + oz);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      bulbs.setMatrixAt(idx++, dummy.matrix);
+    }
+  });
+  bulbs.instanceMatrix.needsUpdate = true;
+  group.add(bulbs);
+}
+
+/** Cute striped rooftop cafe umbrella + round table on elevated decks! */
+function addCafeUmbrellaSet(
+  group: THREE.Group,
+  x: number,
+  baseY: number,
+  z: number,
+  colorA: string,
+  colorB: string
+): void {
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.35, 8), toonMat('#f2ece1'));
+  pole.position.set(x, baseY + 1.18, z);
+  pole.castShadow = true;
+  group.add(pole);
+
+  const table = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.7, 0.1, 14), toonMat('#ffe8cc'));
+  table.position.set(x, baseY + 0.78, z);
+  table.castShadow = true;
+  table.receiveShadow = true;
+  group.add(table);
+
+  const umbTex = createStripedAwningTexture(colorA, colorB, 8);
+  const canopy = new THREE.Mesh(
+    new THREE.ConeGeometry(1.48, 0.62, 12, 1, false),
+    new THREE.MeshToonMaterial({ map: umbTex, gradientMap: toonMat('#fff').gradientMap })
+  );
+  canopy.position.set(x, baseY + 2.4, z);
+  canopy.castShadow = true;
+  group.add(canopy);
 }
 
 /** Festive triangular pennant bunting flags draped across the rooftop! */
@@ -262,20 +414,13 @@ function addBuntingString(
     pts.push(p);
   }
   const ropeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.035, 5, false);
-  const rope = new THREE.Mesh(
-    ropeGeo,
-    new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.82 })
-  );
+  const rope = new THREE.Mesh(ropeGeo, toonMat('#28324c'));
   group.add(rope);
 
-  const flagGeo = new THREE.ConeGeometry(0.28, 0.56, 3);
+  const flagGeo = new THREE.ConeGeometry(0.32, 0.62, 3);
   flagGeo.rotateX(Math.PI);
-  const colors = ['#ff6b6b', '#ffd43b', '#2ec4b6', '#4dabf7', '#ff922b'];
-  const flags = new THREE.InstancedMesh(
-    flagGeo,
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 }),
-    count
-  );
+  const colors = ['#ff5c4d', '#ffd43b', '#2ec4b6', '#4dabf7', '#ff922b'];
+  const flags = new THREE.InstancedMesh(flagGeo, toonMat('#ffffff', { side: THREE.DoubleSide }), count);
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
   const tangent = new THREE.Vector3().subVectors(end, start).normalize();
@@ -284,7 +429,7 @@ function addBuntingString(
   for (let i = 0; i < count; i++) {
     const t = (i + 0.5) / count;
     const p = new THREE.Vector3().lerpVectors(start, end, t);
-    p.y -= Math.sin(t * Math.PI) * sag + 0.28;
+    p.y -= Math.sin(t * Math.PI) * sag + 0.3;
     dummy.position.copy(p);
     dummy.rotation.set(0, yaw + Math.PI / 2, 0);
     dummy.scale.set(1, 1, 0.22);
@@ -298,13 +443,13 @@ function addBuntingString(
   group.add(flags);
 }
 
-/** Iconic anime rooftop water tower landmark outside the play area! */
+/** Iconic anime rooftop water tower landmark with ladder & bright stripes! */
 function addWaterTower(group: THREE.Group, x: number, z: number): void {
   const tower = new THREE.Group();
   tower.position.set(x, 0, z);
-  const legMat = toyMat('#546375', { roughness: 0.55, metalness: 0.35 });
-  const tankMat = toyMat('#eef3f7', { roughness: 0.55 });
-  const stripeMat = toyMat('#ff6b35', { roughness: 0.6 });
+  const legMat = toonMat('#3d5470');
+  const tankMat = toonMat('#fff5e8');
+  const stripeMat = toonMat('#ff6b4a');
 
   [
     [-1.4, -1.4],
@@ -312,67 +457,91 @@ function addWaterTower(group: THREE.Group, x: number, z: number): void {
     [-1.4, 1.4],
     [1.4, 1.4],
   ].forEach(([lx, lz]) => {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.2, 8), legMat);
-    leg.position.set(lx, 2.6, lz);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 5.4, 8), legMat);
+    leg.position.set(lx, 2.7, lz);
     leg.castShadow = true;
     tower.add(leg);
   });
-  const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.35, 16), legMat);
-  basePlate.position.y = 5.2;
+  const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 2.85, 0.38, 16), legMat);
+  basePlate.position.y = 5.4;
   tower.add(basePlate);
 
-  const tank = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 4.2, 18), tankMat);
-  tank.position.y = 7.4;
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(2.38, 2.38, 4.4, 18), tankMat);
+  tank.position.y = 7.7;
   tank.castShadow = true;
   tower.add(tank);
 
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(2.34, 2.34, 0.65, 18), stripeMat);
-  band.position.y = 8.1;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(2.43, 2.43, 0.72, 18), stripeMat);
+  band.position.y = 8.4;
   tower.add(band);
 
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.55, 1.5, 18), toyMat('#496380', { roughness: 0.5 }));
-  roof.position.y = 10.2;
+  const band2 = new THREE.Mesh(new THREE.CylinderGeometry(2.43, 2.43, 0.34, 18), toonMat('#ffd43b'));
+  band2.position.y = 7.6;
+  tower.add(band2);
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.65, 1.7, 18), toonMat('#2ec4b6'));
+  roof.position.y = 10.75;
   roof.castShadow = true;
   tower.add(roof);
 
   group.add(tower);
 }
 
-/** Cute rooftop stairwell penthouse shed outside the west wall. */
+/** Cute rooftop stairwell penthouse shed with retro `ROOFTOP ARENA` sign & striped awning! */
 function addPenthouseShed(group: THREE.Group, x: number, z: number): void {
   const shed = new THREE.Group();
   shed.position.set(x, 0, z);
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(5.5, 5.2, 6.2),
-    toyMat('#ebe3d5', { roughness: 0.85 })
-  );
-  body.position.y = 2.6;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(5.6, 5.4, 6.6), toonMat('#f7ead8'));
+  body.position.y = 2.7;
   body.castShadow = true;
   body.receiveShadow = true;
   shed.add(body);
 
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(6.1, 0.4, 6.8),
-    toyMat('#2ec4b6', { roughness: 0.65 })
-  );
-  roof.position.y = 5.35;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(5.75, 1.4, 6.75), toonMat('#ff7b54'));
+  trim.position.y = 0.7;
+  shed.add(trim);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.45, 7.2), toonMat('#2ec4b6'));
+  roof.position.y = 5.55;
   roof.castShadow = true;
   shed.add(roof);
 
-  const door = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 2.5, 1.45),
-    toyMat('#48586e', { roughness: 0.55, metalness: 0.25 })
-  );
-  door.position.set(2.75, 1.35, 0);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.6, 1.5), toonMat('#2d3d5c'));
+  door.position.set(2.8, 1.3, 0);
   shed.add(door);
 
+  const awningTex = createStripedAwningTexture('#ff6b4a', '#fff6e8', 6);
   const awning = new THREE.Mesh(
-    new THREE.BoxGeometry(1.1, 0.14, 2.2),
-    toyMat('#ff7a45', { roughness: 0.65 })
+    new THREE.BoxGeometry(1.3, 0.16, 2.4),
+    new THREE.MeshToonMaterial({ map: awningTex, gradientMap: toonMat('#fff').gradientMap })
   );
-  awning.position.set(3.2, 2.9, 0);
-  awning.rotation.z = -0.22;
+  awning.position.set(3.35, 3.0, 0);
+  awning.rotation.z = -0.25;
   shed.add(awning);
+
+  // Retro rooftop billboard facing inward onto the arena!
+  const signTex = createRooftopSignTexture();
+  const sign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 2.35, 7.4),
+    [
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: '#ffcf9e', emissiveMap: signTex, emissiveIntensity: 0.25 }),
+      toonMat('#1e2c4c'),
+      toonMat('#1e2c4c'),
+      toonMat('#1e2c4c'),
+      toonMat('#1e2c4c'),
+      toonMat('#1e2c4c'),
+    ]
+  );
+  sign.position.set(2.6, 7.1, 0);
+  sign.castShadow = true;
+  shed.add(sign);
+
+  // Support poles for billboard
+  [-2.6, 2.6].forEach((sz) => {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.8, 8), toonMat('#2d3d5c'));
+    p.position.set(2.6, 5.9, sz);
+    shed.add(p);
+  });
 
   group.add(shed);
 }
@@ -389,11 +558,13 @@ export function buildRooftopArena(): ArenaResult {
   const crateSet = createCrateTextureSet();
   const barrierSet = createBarrierTextureSet();
   const parapetSet = createParapetTextureSet(6, 1);
+  const nwFacadeSet = createPlatformFacadeTextureSet('#2ec4b6', 3);
+  const seFacadeSet = createPlatformFacadeTextureSet('#ff7b54', 3);
   const acGrillTex = createACGrillTexture();
   const windowTex = createSkylineWindowTexture();
   const vendTex = createVendingMachineTexture();
+  const centerEmblemTex = createCenterCourtEmblemTexture();
 
-  // When roughnessMap is provided, scalar roughness=1.0 passes the map range directly
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorSet.map,
     roughnessMap: floorSet.roughnessMap,
@@ -401,7 +572,7 @@ export function buildRooftopArena(): ArenaResult {
     bumpScale: 0.032,
     roughness: 1.0,
     metalness: 0.02,
-    envMapIntensity: 0.6,
+    envMapIntensity: 0.55,
   });
   const platformMat = new THREE.MeshStandardMaterial({
     map: deckSet.map,
@@ -412,7 +583,22 @@ export function buildRooftopArena(): ArenaResult {
     metalness: 0.06,
     envMapIntensity: 0.78,
   });
-  const platformSideMat = toyMat('#94a4b8', { roughness: 0.78 });
+  const nwSideMat = new THREE.MeshStandardMaterial({
+    map: nwFacadeSet.map,
+    roughnessMap: nwFacadeSet.roughnessMap,
+    bumpMap: nwFacadeSet.bumpMap,
+    bumpScale: 0.03,
+    roughness: 1.0,
+    metalness: 0.02,
+  });
+  const seSideMat = new THREE.MeshStandardMaterial({
+    map: seFacadeSet.map,
+    roughnessMap: seFacadeSet.roughnessMap,
+    bumpMap: seFacadeSet.bumpMap,
+    bumpScale: 0.03,
+    roughness: 1.0,
+    metalness: 0.02,
+  });
   const parapetMat = new THREE.MeshStandardMaterial({
     map: parapetSet.map,
     roughnessMap: parapetSet.roughnessMap,
@@ -421,7 +607,7 @@ export function buildRooftopArena(): ArenaResult {
     roughness: 1.0,
     metalness: 0.02,
   });
-  const capMat = toyMat('#ff7e4f', { roughness: 0.58 });
+  const capMat = toonMat('#ff6b4a');
   const woodMat = new THREE.MeshStandardMaterial({
     map: woodSet.map,
     roughnessMap: woodSet.roughnessMap,
@@ -446,9 +632,9 @@ export function buildRooftopArena(): ArenaResult {
     roughness: 1.0,
     metalness: 0.04,
   });
-  const railMat = toyMat('#3f4f64', { roughness: 0.42, metalness: 0.52 });
-  const supportMat = toyMat('#b87c3e', { roughness: 0.84 });
-  const trimDarkMat = toyMat('#9ea7b2', { roughness: 0.9 });
+  const railMat = toonMat('#2c3c5c');
+  const supportMat = toonMat('#b86f34');
+  const trimDarkMat = toonMat('#6e7c94');
 
   // Main rooftop slab (y = 0 top surface)
   addBoxMeshAndCollider(group, physics, 0, -1, 0, ARENA_SIZE, 2, ARENA_SIZE, floorMat, 'floor', true, false);
@@ -456,38 +642,26 @@ export function buildRooftopArena(): ArenaResult {
   // Subtle lower building facade underneath rooftop
   const buildingBase = new THREE.Mesh(
     new THREE.BoxGeometry(ARENA_SIZE + 0.6, 26, ARENA_SIZE + 0.6),
-    new THREE.MeshStandardMaterial({ map: windowTex, color: '#e6dfd4', roughness: 0.9 })
+    new THREE.MeshStandardMaterial({ map: windowTex, color: '#eddcca', roughness: 0.9 })
   );
   buildingBase.position.y = -15;
   group.add(buildingBase);
 
-  // Playful central sports-court rooftop markings (ALL lit MeshStandardMaterial so shadows land cleanly!)
-  const courtFill = new THREE.Mesh(
-    new THREE.CircleGeometry(6.0, 40),
-    new THREE.MeshStandardMaterial({ color: '#f3d9bf', roughness: 0.88, metalness: 0.02, envMapIntensity: 0.45 })
+  // Bold Splatoon-style painted central rooftop court emblem!
+  const emblem = new THREE.Mesh(
+    new THREE.CircleGeometry(6.6, 48),
+    new THREE.MeshStandardMaterial({
+      map: centerEmblemTex,
+      transparent: true,
+      roughness: 0.72,
+      metalness: 0.02,
+      envMapIntensity: 0.4,
+    })
   );
-  courtFill.rotation.x = -Math.PI / 2;
-  courtFill.position.y = 0.012;
-  courtFill.receiveShadow = true;
-  group.add(courtFill);
-
-  const plazaRing = new THREE.Mesh(
-    new THREE.RingGeometry(5.55, 6.2, 40),
-    new THREE.MeshStandardMaterial({ color: '#ff7a45', roughness: 0.72, metalness: 0.02, envMapIntensity: 0.45 })
-  );
-  plazaRing.rotation.x = -Math.PI / 2;
-  plazaRing.position.y = 0.018;
-  plazaRing.receiveShadow = true;
-  group.add(plazaRing);
-
-  const innerRing = new THREE.Mesh(
-    new THREE.RingGeometry(2.55, 2.85, 32),
-    new THREE.MeshStandardMaterial({ color: '#2ec4b6', roughness: 0.7, metalness: 0.02, envMapIntensity: 0.45 })
-  );
-  innerRing.rotation.x = -Math.PI / 2;
-  innerRing.position.y = 0.018;
-  innerRing.receiveShadow = true;
-  group.add(innerRing);
+  emblem.rotation.x = -Math.PI / 2;
+  emblem.position.y = 0.016;
+  emblem.receiveShadow = true;
+  group.add(emblem);
 
   // Perimeter parapet walls
   const parapetH = 1.25;
@@ -497,14 +671,14 @@ export function buildRooftopArena(): ArenaResult {
   addBoxMeshAndCollider(group, physics, -HALF + parapetT / 2, parapetH / 2, 0, parapetT, parapetH, ARENA_SIZE - parapetT * 2, parapetMat, 'wall');
   addBoxMeshAndCollider(group, physics, HALF - parapetT / 2, parapetH / 2, 0, parapetT, parapetH, ARENA_SIZE - parapetT * 2, parapetMat, 'wall');
 
-  // Merged terracotta parapet caps (4 -> 1 draw call)
+  // Merged coral-orange parapet caps
   const capMesh = new THREE.Mesh(
     mergeOrThrow(
       [
-        makeBoxGeo(ARENA_SIZE + 0.16, 0.18, parapetT + 0.2, 0, parapetH + 0.09, -HALF + parapetT / 2),
-        makeBoxGeo(ARENA_SIZE + 0.16, 0.18, parapetT + 0.2, 0, parapetH + 0.09, HALF - parapetT / 2),
-        makeBoxGeo(parapetT + 0.2, 0.18, ARENA_SIZE + 0.16, -HALF + parapetT / 2, parapetH + 0.09, 0),
-        makeBoxGeo(parapetT + 0.2, 0.18, ARENA_SIZE + 0.16, HALF - parapetT / 2, parapetH + 0.09, 0),
+        makeBoxGeo(ARENA_SIZE + 0.16, 0.2, parapetT + 0.22, 0, parapetH + 0.1, -HALF + parapetT / 2),
+        makeBoxGeo(ARENA_SIZE + 0.16, 0.2, parapetT + 0.22, 0, parapetH + 0.1, HALF - parapetT / 2),
+        makeBoxGeo(parapetT + 0.22, 0.2, ARENA_SIZE + 0.16, -HALF + parapetT / 2, parapetH + 0.1, 0),
+        makeBoxGeo(parapetT + 0.22, 0.2, ARENA_SIZE + 0.16, HALF - parapetT / 2, parapetH + 0.1, 0),
       ],
       'parapetCaps'
     ),
@@ -521,7 +695,7 @@ export function buildRooftopArena(): ArenaResult {
   physics.addBox({ minX: -HALF - 0.5, maxX: -HALF + 0.3, minY: parapetH, maxY: boundH, minZ: -HALF, maxZ: HALF, tag: 'bound' });
   physics.addBox({ minX: HALF - 0.3, maxX: HALF + 0.5, minY: parapetH, maxY: boundH, minZ: -HALF, maxZ: HALF, tag: 'bound' });
 
-  // Perimeter safety fence posts (InstancedMesh) + merged steel rails (4 -> 1 draw call)
+  // Perimeter safety fence posts + merged rails
   const railPosts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.055, 0.055, 1.05, 8), railMat, 20);
   const dummy = new THREE.Object3D();
   let postIdx = 0;
@@ -558,25 +732,24 @@ export function buildRooftopArena(): ArenaResult {
   );
   group.add(railBars);
 
-  // Two 2nd-floor elevated rooftop platforms (NW & SE) with HOLLOW 4-strip yellow drop-edge trims!
-  const warnStripeMat = toyMat('#ffd43b', { roughness: 0.56 });
+  // Two stylized 2nd-floor rooftop platforms (cream/mint NW & cream/coral SE) with posters, pillars & Contact AO!
+  const warnStripeMat = toonMat('#ffd43b');
   const trimGeos: THREE.BufferGeometry[] = [];
   const baseGeos: THREE.BufferGeometry[] = [];
 
   addBoxMeshAndCollider(
-    group,
-    physics,
-    -11.5,
-    PLATFORM_Y / 2,
-    -13,
-    13,
-    PLATFORM_Y,
-    9,
-    [platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat],
+    group, physics, -11.5, PLATFORM_Y / 2, -13, 13, PLATFORM_Y, 9,
+    [nwSideMat, nwSideMat, platformMat, nwSideMat, nwSideMat, nwSideMat],
     'platform_nw'
   );
-  collectHollowPlatformTrim(trimGeos, -11.5, PLATFORM_Y, -13, 13, 9, 0.16, 0.22);
-  baseGeos.push(makeBoxGeo(13.24, 0.3, 9.24, -11.5, 0.15, -13));
+  collectHollowPlatformTrim(trimGeos, -11.5, PLATFORM_Y, -13, 13, 9, 0.18, 0.24);
+  baseGeos.push(makeBoxGeo(13.28, 0.28, 9.28, -11.5, 0.14, -13));
+  addPlatformContactAO(group, -11.5, -13, 13, 9);
+  addPlatformArchitectureDetails(group, -11.5, -13, 13, 9, '#1f365c', [
+    { side: '+z', offset: -2.8, variant: 'cup' },
+    { side: '+z', offset: 3.1, variant: 'capy' },
+    { side: '+x', offset: 0.4, variant: 'duck' },
+  ]);
 
   addRampMeshAndCollider(
     group,
@@ -584,23 +757,22 @@ export function buildRooftopArena(): ArenaResult {
     { minX: -5, maxX: 3.5, minZ: -15.2, maxZ: -10.8, yStart: 0, yEnd: PLATFORM_Y, dir: '-x' },
     woodMat,
     supportMat,
-    toyMat('#9f642c', { roughness: 0.8 })
+    toonMat('#8c5124')
   );
 
   addBoxMeshAndCollider(
-    group,
-    physics,
-    11.5,
-    PLATFORM_Y / 2,
-    13,
-    13,
-    PLATFORM_Y,
-    9,
-    [platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat],
+    group, physics, 11.5, PLATFORM_Y / 2, 13, 13, PLATFORM_Y, 9,
+    [seSideMat, seSideMat, platformMat, seSideMat, seSideMat, seSideMat],
     'platform_se'
   );
-  collectHollowPlatformTrim(trimGeos, 11.5, PLATFORM_Y, 13, 13, 9, 0.16, 0.22);
-  baseGeos.push(makeBoxGeo(13.24, 0.3, 9.24, 11.5, 0.15, 13));
+  collectHollowPlatformTrim(trimGeos, 11.5, PLATFORM_Y, 13, 13, 9, 0.18, 0.24);
+  baseGeos.push(makeBoxGeo(13.28, 0.28, 9.28, 11.5, 0.14, 13));
+  addPlatformContactAO(group, 11.5, 13, 13, 9);
+  addPlatformArchitectureDetails(group, 11.5, 13, 13, 9, '#25324f', [
+    { side: '-z', offset: -3.0, variant: 'coffee' },
+    { side: '-z', offset: 2.8, variant: 'duck' },
+    { side: '-x', offset: -0.4, variant: 'cup' },
+  ]);
 
   const trimMesh = new THREE.Mesh(mergeOrThrow(trimGeos, 'platformTrims'), warnStripeMat);
   trimMesh.castShadow = true;
@@ -615,87 +787,82 @@ export function buildRooftopArena(): ArenaResult {
     { minX: -3.5, maxX: 5, minZ: 10.8, maxZ: 15.2, yStart: 0, yEnd: PLATFORM_Y, dir: '+x' },
     woodMat,
     supportMat,
-    toyMat('#9f642c', { roughness: 0.8 })
+    toonMat('#8c5124')
   );
 
-  // Merged wooden pergolas on both 2nd-floor platforms (26 boxes -> 2 draw calls!)
+  // Pergolas with colorful striped cafe awnings & warm glowing festoon string lights!
   const pergolaPostGeos: THREE.BufferGeometry[] = [];
   const pergolaBeamGeos: THREE.BufferGeometry[] = [];
-  collectPergolaGeos(pergolaPostGeos, pergolaBeamGeos, -14.2, PLATFORM_Y, -13.0, 5.2, 6.2);
-  collectPergolaGeos(pergolaPostGeos, pergolaBeamGeos, 14.2, PLATFORM_Y, 13.0, 5.2, 6.2);
+  addPergolaCanopy(group, pergolaPostGeos, pergolaBeamGeos, -14.2, PLATFORM_Y, -13.0, 5.2, 6.2, '#2ec4b6', '#fff8ec');
+  addPergolaCanopy(group, pergolaPostGeos, pergolaBeamGeos, 14.2, PLATFORM_Y, 13.0, 5.2, 6.2, '#ff6b4a', '#fff8ec');
 
-  const pergolaPosts = new THREE.Mesh(mergeOrThrow(pergolaPostGeos, 'pergolaPosts'), toyMat('#8c582d'));
+  const pergolaPosts = new THREE.Mesh(mergeOrThrow(pergolaPostGeos, 'pergolaPosts'), toonMat('#7a4822'));
   pergolaPosts.castShadow = true;
   pergolaPosts.receiveShadow = true;
-  const pergolaBeams = new THREE.Mesh(mergeOrThrow(pergolaBeamGeos, 'pergolaBeams'), toyMat('#b97b42'));
+  const pergolaBeams = new THREE.Mesh(mergeOrThrow(pergolaBeamGeos, 'pergolaBeams'), toonMat('#b87136'));
   pergolaBeams.castShadow = true;
   group.add(pergolaPosts, pergolaBeams);
 
-  // Festive colorful bunting flags strung overhead across the arena!
+  // Playful striped patio cafe umbrellas on the 2nd-floor lookout decks
+  addCafeUmbrellaSet(group, -13.5, PLATFORM_Y, -10.8, '#ff7b54', '#fff8eb');
+  addCafeUmbrellaSet(group, 13.5, PLATFORM_Y, 10.8, '#3b9eff', '#fff8eb');
+
+  // Festive colorful bunting flags strung overhead across the arena (anchored cleanly to posts/pergolas!)
   addBuntingString(
     group,
-    new THREE.Vector3(-11.6, PLATFORM_Y + 3.1, -10.0),
-    new THREE.Vector3(11.6, PLATFORM_Y + 3.1, 10.0),
+    new THREE.Vector3(-11.6, PLATFORM_Y + 3.15, -10.0),
+    new THREE.Vector3(11.6, PLATFORM_Y + 3.15, 10.0),
     2.2,
     18
   );
+  // East parapet support pole for bunting
+  const poleE = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 4.5, 8), railMat);
+  poleE.position.set(17.2, 2.25, -10.5);
+  group.add(poleE);
   addBuntingString(
     group,
-    new THREE.Vector3(-11.6, PLATFORM_Y + 3.1, -16.0),
-    new THREE.Vector3(17.2, 4.2, -10.5),
+    new THREE.Vector3(-11.6, PLATFORM_Y + 3.15, -16.0),
+    new THREE.Vector3(17.2, 4.3, -10.5),
     1.8,
     13
   );
-
-  // Side flanking alley wall with clean plaster & mint graphic stripe
-  addBoxMeshAndCollider(
+  // West parapet support pole for south bunting string (anchors off spawn sightline!)
+  const poleW = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 4.5, 8), railMat);
+  poleW.position.set(-23.5, 2.25, 10.2);
+  group.add(poleW);
+  addBuntingString(
     group,
-    physics,
-    17.5,
-    2.1,
-    -5.5,
-    1.1,
-    4.2,
-    11,
-    toyMat('#ece4d7', { roughness: 0.85 }),
-    'alley_wall'
+    new THREE.Vector3(-23.5, 4.3, 10.2),
+    new THREE.Vector3(-11.6, PLATFORM_Y + 3.15, -10.0),
+    2.0,
+    14
   );
-  const banner = new THREE.Mesh(
-    new THREE.BoxGeometry(1.18, 0.65, 11.16),
-    toyMat('#2ec4b6', { roughness: 0.55 })
-  );
-  banner.position.set(17.5, 3.6, -5.5);
+
+  // Side flanking alley wall with warm stucco, teal graphic band & street poster
+  addBoxMeshAndCollider(group, physics, 17.5, 2.1, -5.5, 1.1, 4.2, 11, toonMat('#f2e6d5'), 'alley_wall');
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.72, 11.16), toonMat('#2ec4b6'));
+  banner.position.set(17.5, 3.55, -5.5);
   group.add(banner);
-  const wallCap = new THREE.Mesh(
-    new THREE.BoxGeometry(1.32, 0.22, 11.24),
-    toyMat('#6c7a89', { roughness: 0.72 })
-  );
-  wallCap.position.set(17.5, 4.28, -5.5);
+  const wallCap = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.24, 11.24), toonMat('#1f365c'));
+  wallCap.position.set(17.5, 4.3, -5.5);
   group.add(wallCap);
 
-  // Glowing cartoon Vending Machine tucked cleanly next to East alley wall
+  // Glowing cartoon Vending Machine
   const vendBodyMat = toyMat('#e74c3c', { roughness: 0.45, metalness: 0.15 });
   const vendFrontMat = new THREE.MeshStandardMaterial({
     map: vendTex,
     roughness: 0.35,
     emissive: '#fff4df',
     emissiveMap: vendTex,
-    emissiveIntensity: 0.28,
+    emissiveIntensity: 0.38,
   });
   addBoxMeshAndCollider(
-    group,
-    physics,
-    16.3,
-    1.25,
-    -5.5,
-    1.1,
-    2.5,
-    1.8,
+    group, physics, 16.3, 1.25, -5.5, 1.1, 2.5, 1.8,
     [vendBodyMat, vendFrontMat, vendBodyMat, vendBodyMat, vendBodyMat, vendBodyMat],
     'vending_machine'
   );
 
-  // --- Merged wooden shipping crates with per-box exact UVs (15 boxes -> 1 draw call, zero stretch!) ---
+  // --- Merged wooden shipping crates ---
   const crateSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
     { x: -3.4, y: 0.7, z: -2.6, sx: 1.5, sy: 1.4, sz: 1.5 },
     { x: -3.4, y: 0.7, z: -1.0, sx: 1.4, sy: 1.4, sz: 1.4 },
@@ -713,17 +880,13 @@ export function buildRooftopArena(): ArenaResult {
     { x: -14.8, y: PLATFORM_Y + 0.65, z: -15.6, sx: 1.5, sy: 1.3, sz: 1.5 },
     { x: 14.8, y: PLATFORM_Y + 0.65, z: 15.6, sx: 1.5, sy: 1.3, sz: 1.5 },
   ];
-
   const crateGeos: THREE.BufferGeometry[] = [];
   crateSpecs.forEach((c) => {
     crateGeos.push(makeBoxGeo(c.sx, c.sy, c.sz, c.x, c.y, c.z, 0));
     physics.addBox({
-      minX: c.x - c.sx / 2,
-      maxX: c.x + c.sx / 2,
-      minY: c.y - c.sy / 2,
-      maxY: c.y + c.sy / 2,
-      minZ: c.z - c.sz / 2,
-      maxZ: c.z + c.sz / 2,
+      minX: c.x - c.sx / 2, maxX: c.x + c.sx / 2,
+      minY: c.y - c.sy / 2, maxY: c.y + c.sy / 2,
+      minZ: c.z - c.sz / 2, maxZ: c.z + c.sz / 2,
       tag: 'crate',
     });
   });
@@ -732,7 +895,7 @@ export function buildRooftopArena(): ArenaResult {
   crateMesh.receiveShadow = true;
   group.add(crateMesh);
 
-  // --- Merged striped concrete half-barriers with face-width proportional UVs (zero stripe stretch!) ---
+  // --- Merged striped concrete half-barriers ---
   const barrierSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
     { x: 0, y: 0.55, z: -7.5, sx: 4.2, sy: 1.1, sz: 0.7 },
     { x: 0, y: 0.55, z: 7.5, sx: 4.2, sy: 1.1, sz: 0.7 },
@@ -743,18 +906,13 @@ export function buildRooftopArena(): ArenaResult {
     { x: 11.5, y: 0.55, z: -15.5, sx: 3.4, sy: 1.1, sz: 0.7 },
     { x: -11.5, y: 0.55, z: 15.5, sx: 3.4, sy: 1.1, sz: 0.7 },
   ];
-
   const barrierGeos: THREE.BufferGeometry[] = [];
   barrierSpecs.forEach((b) => {
-    // Repeat caution stripe horizontally ~every 2.1m, keep vertical V=1 exact so stripe band height stays crisp
     barrierGeos.push(makeBoxGeo(b.sx, b.sy, b.sz, b.x, b.y, b.z, 0, 1 / 2.1, 0));
     physics.addBox({
-      minX: b.x - b.sx / 2,
-      maxX: b.x + b.sx / 2,
-      minY: b.y - b.sy / 2,
-      maxY: b.y + b.sy / 2,
-      minZ: b.z - b.sz / 2,
-      maxZ: b.z + b.sz / 2,
+      minX: b.x - b.sx / 2, maxX: b.x + b.sx / 2,
+      minY: b.y - b.sy / 2, maxY: b.y + b.sy / 2,
+      minZ: b.z - b.sz / 2, maxZ: b.z + b.sz / 2,
       tag: 'barrier',
     });
   });
@@ -763,67 +921,40 @@ export function buildRooftopArena(): ArenaResult {
   barrierMesh.receiveShadow = true;
   group.add(barrierMesh);
 
-  // --- Properly oriented AC outdoor units: fan grill ONLY on front (+Z local), metal casing on back & sides! ---
-  const acSpecs: Array<{
-    x: number;
-    y: number;
-    z: number;
-    w: number;
-    h: number;
-    d: number;
-    rotY: number;
-  }> = [
-    // NW platform facing +Z toward arena center
+  // --- Properly oriented AC outdoor units (2 draw calls total!) ---
+  const acSpecs: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; rotY: number }> = [
     { x: -10, y: PLATFORM_Y + 0.7, z: -15.6, w: 2.0, h: 1.4, d: 1.3, rotY: 0 },
     { x: -7.5, y: PLATFORM_Y + 0.7, z: -15.6, w: 2.0, h: 1.4, d: 1.3, rotY: 0 },
-    // SE platform facing -Z toward arena center
     { x: 10, y: PLATFORM_Y + 0.7, z: 15.6, w: 2.0, h: 1.4, d: 1.3, rotY: Math.PI },
     { x: 7.5, y: PLATFORM_Y + 0.7, z: 15.6, w: 2.0, h: 1.4, d: 1.3, rotY: Math.PI },
-    // North & South edge units facing inward
     { x: 14.2, y: 0.75, z: -19.5, w: 2.2, h: 1.5, d: 1.4, rotY: 0 },
     { x: -14.2, y: 0.75, z: 19.5, w: 2.2, h: 1.5, d: 1.4, rotY: Math.PI },
-    // West & East side units properly rotated 90° so fan faces inward (+X / -X) onto the walkway!
     { x: -20.5, y: 0.75, z: 1.5, w: 2.2, h: 1.5, d: 1.4, rotY: Math.PI / 2 },
     { x: 20.5, y: 0.75, z: 14.5, w: 2.2, h: 1.5, d: 1.4, rotY: -Math.PI / 2 },
   ];
-
   const acBodyMat = toyMat('#e6edf3', { roughness: 0.62, metalness: 0.16 });
-  const acFrontMat = new THREE.MeshStandardMaterial({
-    map: acGrillTex,
-    roughness: 0.54,
-    metalness: 0.16,
-  });
-
+  const acFrontMat = new THREE.MeshStandardMaterial({ map: acGrillTex, roughness: 0.54, metalness: 0.16 });
   const acBodyGeos: THREE.BufferGeometry[] = [];
   const acFrontGeos: THREE.BufferGeometry[] = [];
   acSpecs.forEach((a) => {
     acBodyGeos.push(makeBoxGeo(a.w, a.h, a.d, a.x, a.y, a.z, a.rotY));
-
-    // Front louvered fan panel sits flush slightly outside local +Z face (only 2 tris per unit!)
     const panel = new THREE.PlaneGeometry(a.w * 0.96, a.h * 0.94);
     const localPos = new THREE.Vector3(0, 0, a.d / 2 + 0.012);
     const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.rotY);
     localPos.applyQuaternion(quat).add(new THREE.Vector3(a.x, a.y, a.z));
-    const mat4 = new THREE.Matrix4().compose(localPos, quat, new THREE.Vector3(1, 1, 1));
-    panel.applyMatrix4(mat4);
+    panel.applyMatrix4(new THREE.Matrix4().compose(localPos, quat, new THREE.Vector3(1, 1, 1)));
     acFrontGeos.push(panel);
 
-    // Axis-aligned world bounds account for 90° rotation
     const rotated = Math.abs(Math.sin(a.rotY)) > 0.5;
     const bx = rotated ? a.d : a.w;
     const bz = rotated ? a.w : a.d;
     physics.addBox({
-      minX: a.x - bx / 2,
-      maxX: a.x + bx / 2,
-      minY: a.y - a.h / 2,
-      maxY: a.y + a.h / 2,
-      minZ: a.z - bz / 2,
-      maxZ: a.z + bz / 2,
+      minX: a.x - bx / 2, maxX: a.x + bx / 2,
+      minY: a.y - a.h / 2, maxY: a.y + a.h / 2,
+      minZ: a.z - bz / 2, maxZ: a.z + bz / 2,
       tag: 'ac_unit',
     });
   });
-
-  // Only 2 draw calls total for all 8 AC units (was 6+ via multi-material!)
   const acBodyMesh = new THREE.Mesh(mergeOrThrow(acBodyGeos, 'acBodies'), acBodyMat);
   acBodyMesh.castShadow = true;
   acBodyMesh.receiveShadow = true;
@@ -831,17 +962,17 @@ export function buildRooftopArena(): ArenaResult {
   acFrontMesh.receiveShadow = true;
   group.add(acBodyMesh, acFrontMesh);
 
-  // --- Instanced traffic cones with crisp white reflective collar ---
+  // --- Instanced cel-shaded traffic cones ---
   const conePositions: Array<[number, number, number]> = [
     [-5.5, 0, -9.8], [4.4, 0, -10.5], [4.4, 0, -15.6],
     [5.5, 0, 9.8], [-4.4, 0, 10.5], [-4.4, 0, 15.6],
     [16.0, 0, 0.8], [19.2, 0, 0.8], [-19.5, 0, -10.2],
     [19.5, 0, 10.2], [-2.5, 0, -5.8], [2.5, 0, 5.8],
   ];
-  const coneMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.28, 0.74, 12), toyMat('#ff6d24', { roughness: 0.52 }), conePositions.length);
+  const coneMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.28, 0.74, 12), toonMat('#ff6d24'), conePositions.length);
   coneMesh.castShadow = true;
-  const coneBand = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.17, 0.15, 12), toyMat('#ffffff', { roughness: 0.4 }), conePositions.length);
-  const coneBase = new THREE.InstancedMesh(new THREE.BoxGeometry(0.62, 0.08, 0.62), toyMat('#2b3440', { roughness: 0.8 }), conePositions.length);
+  const coneBand = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.17, 0.15, 12), toonMat('#ffffff'), conePositions.length);
+  const coneBase = new THREE.InstancedMesh(new THREE.BoxGeometry(0.62, 0.08, 0.62), toonMat('#232d42'), conePositions.length);
   conePositions.forEach(([x, y, z], i) => {
     dummy.position.set(x, y + 0.4, z);
     dummy.rotation.set(0, 0, 0);
@@ -860,48 +991,76 @@ export function buildRooftopArena(): ArenaResult {
   coneBase.instanceMatrix.needsUpdate = true;
   group.add(coneMesh, coneBand, coneBase);
 
-  // --- Potted terracotta rooftop bushes (InstancedMesh) ---
+  // --- Multi-layered anime citrus trees in terracotta planters! ---
   const potPositions: Array<[number, number, number]> = [
     [-21.8, 0, -21.8], [21.8, 0, -21.8], [-21.8, 0, 21.8], [21.8, 0, 21.8],
     [-21.8, 0, -5], [21.8, 0, 5], [-6.2, PLATFORM_Y, -16.2], [6.2, PLATFORM_Y, 16.2],
   ];
-  const pots = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.62, 0.46, 0.68, 10), toyMat('#d97a54', { roughness: 0.82 }), potPositions.length);
+  const pots = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.68, 0.48, 0.72, 10), toonMat('#d96e43'), potPositions.length);
   pots.castShadow = true;
-  const bushes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.66, 10, 8), toyMat('#59b35d', { roughness: 0.78 }), potPositions.length * 2);
-  bushes.castShadow = true;
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.35, 7), toonMat('#7a4b2a'), potPositions.length);
+  trunks.castShadow = true;
+  const leafDark = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.76, 1), toonMat('#2ea44f'), potPositions.length * 2);
+  leafDark.castShadow = true;
+  const leafBright = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.56, 1), toonMat('#69d84f'), potPositions.length);
+  leafBright.castShadow = true;
+  const citrusOranges = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 8, 6), toonMat('#ff9f1c'), potPositions.length * 2);
+
   potPositions.forEach(([x, y, z], i) => {
-    dummy.position.set(x, y + 0.34, z);
+    dummy.position.set(x, y + 0.36, z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     pots.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(x, y + 1.0, z);
-    dummy.scale.set(1.05, 0.88, 1.05);
+    dummy.position.set(x, y + 1.15, z);
     dummy.updateMatrix();
-    bushes.setMatrixAt(i * 2, dummy.matrix);
+    trunks.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(x + 0.25, y + 1.4, z - 0.15);
-    dummy.scale.set(0.66, 0.62, 0.66);
+    dummy.position.set(x, y + 1.85, z);
+    dummy.scale.set(1.12, 0.92, 1.05);
     dummy.updateMatrix();
-    bushes.setMatrixAt(i * 2 + 1, dummy.matrix);
+    leafDark.setMatrixAt(i * 2, dummy.matrix);
+
+    dummy.position.set(x + 0.4, y + 1.55, z - 0.28);
+    dummy.scale.set(0.72, 0.66, 0.72);
+    dummy.updateMatrix();
+    leafDark.setMatrixAt(i * 2 + 1, dummy.matrix);
+
+    dummy.position.set(x - 0.24, y + 2.32, z + 0.16);
+    dummy.scale.set(1.0, 0.85, 1.0);
+    dummy.updateMatrix();
+    leafBright.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x + 0.52, y + 1.82, z + 0.38);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    citrusOranges.setMatrixAt(i * 2, dummy.matrix);
+
+    dummy.position.set(x - 0.44, y + 2.05, z - 0.25);
+    dummy.updateMatrix();
+    citrusOranges.setMatrixAt(i * 2 + 1, dummy.matrix);
   });
   pots.instanceMatrix.needsUpdate = true;
-  bushes.instanceMatrix.needsUpdate = true;
-  group.add(pots, bushes);
+  trunks.instanceMatrix.needsUpdate = true;
+  leafDark.instanceMatrix.needsUpdate = true;
+  leafBright.instanceMatrix.needsUpdate = true;
+  citrusOranges.instanceMatrix.needsUpdate = true;
+  group.add(pots, trunks, leafDark, leafBright, citrusOranges);
 
-  // Exterior anime rooftop landmarks
+  // Exterior anime landmarks
   addWaterTower(group, -28.5, -24.5);
   addPenthouseShed(group, -28.5, 6.0);
 
-  // --- Textured sunlit pastel city skyline ---
-  const skylineColors = ['#c9def2', '#d7e2f4', '#f0ddd0', '#cfe6e0', '#ddd7f0'];
+  // --- Vivid sunset city skyline with rooftop crowns ---
+  const skylineColors = ['#ffd9c7', '#c2daf7', '#e6d4f2', '#c8ece6', '#f7dfb8'];
   const skylineCount = 30;
   const skylineMesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ map: windowTex, color: '#ffffff', roughness: 0.88 }),
+    new THREE.MeshStandardMaterial({ map: windowTex, color: '#ffffff', roughness: 0.85 }),
     skylineCount
   );
+  const spireMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), toonMat('#3d5470'), 12);
   const color = new THREE.Color();
   for (let i = 0; i < skylineCount; i++) {
     const angle = (i / skylineCount) * Math.PI * 2;
@@ -909,24 +1068,34 @@ export function buildRooftopArena(): ArenaResult {
     const w = 8 + ((i * 7) % 10);
     const d = 8 + ((i * 11) % 10);
     const h = 24 + ((i * 13) % 36);
-    dummy.position.set(Math.cos(angle) * dist, h / 2 - 28, Math.sin(angle) * dist);
+    const sx = Math.cos(angle) * dist;
+    const sz = Math.sin(angle) * dist;
+    dummy.position.set(sx, h / 2 - 28, sz);
     dummy.rotation.set(0, (i % 4) * 0.12, 0);
     dummy.scale.set(w, h, d);
     dummy.updateMatrix();
     skylineMesh.setMatrixAt(i, dummy.matrix);
     color.set(skylineColors[i % skylineColors.length]);
     skylineMesh.setColorAt(i, color);
+
+    if (i < 12) {
+      dummy.position.set(sx, h - 28 + 3.2, sz);
+      dummy.scale.set(0.32, 6.4, 0.32);
+      dummy.updateMatrix();
+      spireMesh.setMatrixAt(i, dummy.matrix);
+    }
   }
   skylineMesh.instanceMatrix.needsUpdate = true;
   if (skylineMesh.instanceColor) skylineMesh.instanceColor.needsUpdate = true;
-  group.add(skylineMesh);
+  spireMesh.instanceMatrix.needsUpdate = true;
+  group.add(skylineMesh, spireMesh);
 
-  // 6 non-overlapping spawn points across lower & upper rooftop
+  // Spawn 0 opens onto a panoramic wide-open rooftop vista (center court + bunting + posters + sunset sky!)
   const spawnPoints = [
+    new THREE.Vector3(-19.0, 0.05, 16.5),
+    new THREE.Vector3(19.0, 0.05, -16.5),
     new THREE.Vector3(-19.5, 0.05, -18.5),
     new THREE.Vector3(19.5, 0.05, 18.5),
-    new THREE.Vector3(19.5, 0.05, -17.5),
-    new THREE.Vector3(-19.5, 0.05, 17.5),
     new THREE.Vector3(-12.5, PLATFORM_Y + 0.05, -12.2),
     new THREE.Vector3(12.5, PLATFORM_Y + 0.05, 12.2),
   ];
