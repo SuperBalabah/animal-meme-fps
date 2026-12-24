@@ -12,6 +12,8 @@ export interface SceneStats {
 export class SceneManager {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
+  public readonly vmScene: THREE.Scene;
+  public readonly vmCamera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
   public readonly isMobileDevice: boolean;
   private readonly resizeObserver: ResizeObserver;
@@ -35,11 +37,18 @@ export class SceneManager {
     this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 230);
     this.camera.rotation.order = 'YXZ';
 
+    // Dedicated viewmodel render pass -> eliminates weapon/hand clipping into walls & crates!
+    this.vmScene = new THREE.Scene();
+    this.vmCamera = new THREE.PerspectiveCamera(75, width / height, 0.05, 12);
+    this.vmCamera.rotation.order = 'YXZ';
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: !this.isMobileDevice,
       powerPreference: 'high-performance',
     });
+    this.renderer.autoClear = false;
+    this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -51,6 +60,8 @@ export class SceneManager {
     this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRT.texture;
     this.scene.environmentIntensity = 0.55;
+    this.vmScene.environment = this.envRT.texture;
+    this.vmScene.environmentIntensity = 0.55;
 
     this.applyPixelRatio();
     this.renderer.setSize(width, height, false);
@@ -102,6 +113,15 @@ export class SceneManager {
     const rim = new THREE.DirectionalLight(0x9bc8ff, 0.62);
     rim.position.set(-24, 18, -22);
     this.scene.add(rim);
+
+    // Matching viewmodel lights so hands & weapons share identical shading in vmScene
+    const vmHemi = new THREE.HemisphereLight(0xcfeaff, 0xf2cca4, 0.92);
+    vmHemi.position.set(0, 6, 0);
+    const vmSun = new THREE.DirectionalLight(0xfff1d6, 1.65);
+    vmSun.position.set(4, 6, 5);
+    const vmRim = new THREE.DirectionalLight(0x9bc8ff, 0.65);
+    vmRim.position.set(-5, 3, -4);
+    this.vmScene.add(vmHemi, vmSun, vmRim);
   }
 
   private setupSkyDome(): void {
@@ -204,13 +224,23 @@ export class SceneManager {
     const height = Math.max(window.innerHeight, 1);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.vmCamera.aspect = width / height;
+    this.vmCamera.updateProjectionMatrix();
     this.applyPixelRatio();
     this.renderer.setSize(width, height, false);
   }
 
   public render(): void {
     this.cloudGroup.rotation.y += 0.00018;
+    if (Math.abs(this.vmCamera.fov - this.camera.fov) > 0.01) {
+      this.vmCamera.fov = this.camera.fov;
+      this.vmCamera.updateProjectionMatrix();
+    }
+    this.renderer.info.reset();
+    this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.vmScene, this.vmCamera);
   }
 
   public getStats(): SceneStats {
@@ -258,6 +288,7 @@ export class SceneManager {
     this.resizeObserver.disconnect();
     this.envRT.dispose();
     this.pmremGenerator.dispose();
+    this.disposeObjectTree(this.vmScene);
     this.disposeObjectTree(this.scene);
     this.renderer.dispose();
   }

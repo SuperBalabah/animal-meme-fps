@@ -2,9 +2,14 @@ import * as THREE from 'three';
 import { CharacterId } from '../data/characters';
 import { StatusEffectType, WEAPONS, WeaponConfig } from '../data/weapons';
 import { AudioSynth } from '../engine/AudioSynth';
-import { AABB } from '../engine/Physics';
+import { AABB, getRampHeightAt, Ramp } from '../engine/Physics';
+import {
+  addToonOutline,
+  disposeOwnedMaterialTextures,
+  getCoffeeSleeveTexture,
+  toyMat,
+} from '../engine/StylizedMaterials';
 import { buildFirstPersonHands } from './CharacterFactory';
-import { addToonOutline, createCoffeeSleeveTexture, toyMat } from '../engine/StylizedMaterials';
 
 export interface CombatTarget {
   id: string;
@@ -26,6 +31,11 @@ export interface HitEvent {
   weapon: WeaponConfig;
 }
 
+interface RayHit {
+  t: number;
+  normal: THREE.Vector3;
+}
+
 interface ActiveProjectile {
   mesh: THREE.Object3D;
   vel: THREE.Vector3;
@@ -40,6 +50,7 @@ interface CoffeePuddle {
   mesh: THREE.Mesh;
   steamMesh: THREE.Mesh;
   pos: THREE.Vector3;
+  normal: THREE.Vector3;
   radius: number;
   life: number;
   attackerId: string;
@@ -51,13 +62,44 @@ interface CoffeePuddle {
 interface TransientFx {
   mesh: THREE.Object3D;
   vel?: THREE.Vector3;
+  angVel?: THREE.Vector3;
   life: number;
   maxLife: number;
+  delay?: number;
   grow?: number;
+  feather?: boolean;
+  drag?: number;
+  flutterPhase?: number;
+  baseOpacity?: number;
 }
 
-function mat(color: string, roughness = 0.72, metalness = 0.08): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const WEAPON_MOUNT_POS = new THREE.Vector3(0.28, -0.22, -0.34);
+const UP = new THREE.Vector3(0, 1, 0);
+
+let sharedFeatherGeo: THREE.BufferGeometry | null = null;
+
+/** Flat double-sided curved diamond feather blade for rubber duck explosions! */
+function getFeatherGeometry(): THREE.BufferGeometry {
+  if (sharedFeatherGeo) return sharedFeatherGeo;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.22);
+  shape.quadraticCurveTo(0.11, -0.05, 0.08, 0.14);
+  shape.quadraticCurveTo(0.02, 0.24, 0, 0.26);
+  shape.quadraticCurveTo(-0.02, 0.24, -0.08, 0.14);
+  shape.quadraticCurveTo(-0.11, -0.05, 0, -0.22);
+
+  const geo = new THREE.ShapeGeometry(shape, 5);
+  // Subtle organic arch so feathers catch light at any tumble angle
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    pos.setZ(i, (px * px) * 2.2 - (py * py) * 0.45);
+  }
+  geo.computeVertexNormals();
+  geo.userData.shared = true;
+  sharedFeatherGeo = geo;
+  return geo;
 }
 
 export function buildWeaponViewModel(weaponId: string): THREE.Group {
@@ -68,29 +110,28 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.098, 0.8, 16), toyMat('#4f6444', { roughness: 0.58 }));
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, 0, -0.14);
-    addToonOutline(tube, 1.055);
+    addToonOutline(tube, 0.008);
     g.add(tube);
 
     const rearBell = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.128, 0.14, 16), toyMat('#3a4a32', { roughness: 0.6 }));
     rearBell.rotation.x = Math.PI / 2;
     rearBell.position.set(0, 0, 0.24);
-    addToonOutline(rearBell, 1.055);
+    addToonOutline(rearBell, 0.008);
     g.add(rearBell);
 
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.09, 16), toyMat('#ffd43b', { roughness: 0.42 }));
     band.rotation.x = Math.PI / 2;
     band.position.set(0, 0, -0.45);
-    addToonOutline(band, 1.05);
+    addToonOutline(band, 0.007);
     g.add(band);
 
-    // Glossy adorable rubber duck peeking out of muzzle with eyes!
     const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), toyMat('#ffe033', { roughness: 0.34, bump: false }));
     duckHead.position.set(0, 0.015, -0.56);
-    addToonOutline(duckHead, 1.06);
+    addToonOutline(duckHead, 0.007);
     const beak = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.082, 10), toyMat('#ff7b1c', { roughness: 0.38, bump: false }));
     beak.rotation.x = -Math.PI / 2;
     beak.position.set(0, 0.004, -0.66);
-    addToonOutline(beak, 1.07);
+    addToonOutline(beak, 0.006);
     const eyeMat = toyMat('#1e222b', { roughness: 0.2, bump: false });
     [-0.038, 0.038].forEach((ex) => {
       const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), eyeMat);
@@ -101,24 +142,24 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
   } else if (weaponId === 'stapler_smg') {
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.052, 0.5), toyMat('#d8dee6', { roughness: 0.26, metalness: 0.85, bump: false }));
     base.position.set(0, -0.042, -0.18);
-    addToonOutline(base, 1.055);
+    addToonOutline(base, 0.007);
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.025, 0.4), toyMat('#94a3b8', { roughness: 0.28, metalness: 0.85, bump: false }));
     rail.position.set(0, -0.008, -0.18);
     const top = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.088, 0.47), toyMat('#2b7de9', { roughness: 0.36, metalness: 0.14 }));
     top.position.set(0, 0.032, -0.16);
     top.rotation.x = -0.04;
-    addToonOutline(top, 1.055);
+    addToonOutline(top, 0.007);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.018, 0.11), toyMat('#ffd43b', { roughness: 0.45 }));
     stripe.position.set(0, 0.055, -0.32);
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.16, 0.1), toyMat('#282e3a', { roughness: 0.72 }));
     grip.position.set(0, -0.12, -0.02);
     grip.rotation.x = 0.2;
-    addToonOutline(grip, 1.06);
+    addToonOutline(grip, 0.007);
     g.add(base, rail, top, stripe, grip);
   } else if (weaponId === 'megaphone_shotgun') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.135, 0.28), toyMat('#f6f8fa', { roughness: 0.45 }));
     body.position.set(0, -0.02, -0.08);
-    addToonOutline(body, 1.06);
+    addToonOutline(body, 0.007);
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.062, 0.44, 20, 1, true), toyMat('#ff5a5f', { roughness: 0.42 }));
     cone.material.side = THREE.DoubleSide;
     cone.rotation.x = Math.PI / 2;
@@ -127,120 +168,192 @@ export function buildWeaponViewModel(weaponId: string): THREE.Group {
     coneStripe.position.set(0, 0, -0.38);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.02, 8, 20), toyMat('#fff5f5', { roughness: 0.42 }));
     rim.position.set(0, 0, -0.61);
-    addToonOutline(rim, 1.06);
+    addToonOutline(rim, 0.007);
     const centerCap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), toyMat('#2d3748', { roughness: 0.4, metalness: 0.3 }));
     centerCap.position.set(0, 0, -0.32);
     g.add(body, cone, coneStripe, rim, centerCap);
   } else if (weaponId === 'plunger_sniper') {
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.095, 0.56), toyMat('#7d5432', { roughness: 0.62 }));
     stock.position.set(0, -0.03, -0.12);
-    addToonOutline(stock, 1.06);
+    addToonOutline(stock, 0.007);
     const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.09, 0.07), toyMat('#e6b84c', { roughness: 0.28, metalness: 0.85, bump: false }));
     clamp.position.set(0, -0.01, -0.36);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.56, 12), toyMat('#dfb884', { roughness: 0.58 }));
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.01, -0.45);
-    addToonOutline(barrel, 1.08);
+    addToonOutline(barrel, 0.006);
     const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.24, 14), toyMat('#242a34', { roughness: 0.3, metalness: 0.7, bump: false }));
     scope.rotation.x = Math.PI / 2;
     scope.position.set(0, 0.09, -0.18);
-    addToonOutline(scope, 1.06);
+    addToonOutline(scope, 0.006);
     const lens = new THREE.Mesh(new THREE.CircleGeometry(0.034, 12), new THREE.MeshBasicMaterial({ color: '#74c0fc' }));
     lens.position.set(0, 0.09, -0.305);
     lens.rotation.y = Math.PI;
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.118, 0.14, 16), toyMat('#e03131', { roughness: 0.36, bump: false }));
     cup.rotation.x = Math.PI / 2;
     cup.position.set(0, 0.01, -0.75);
-    addToonOutline(cup, 1.06);
+    addToonOutline(cup, 0.007);
     const cupLip = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.015, 8, 16), toyMat('#c92a2a', { roughness: 0.35, bump: false }));
     cupLip.position.set(0, 0.01, -0.82);
     g.add(stock, clamp, barrel, scope, lens, cup, cupLip);
   } else {
-    // coffee_launcher: oversized takeaway cup launcher with crisp `996` sleeve texture!
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.094, 0.38, 18), toyMat('#faf3ea', { roughness: 0.72 }));
     drum.rotation.x = Math.PI / 2;
     drum.position.set(0, 0, -0.2);
-    addToonOutline(drum, 1.05);
-    const sleeveTex = createCoffeeSleeveTexture();
+    addToonOutline(drum, 0.008);
     const sleeve = new THREE.Mesh(
       new THREE.CylinderGeometry(0.116, 0.105, 0.15, 18),
-      new THREE.MeshStandardMaterial({ map: sleeveTex, roughness: 0.8 })
+      new THREE.MeshStandardMaterial({ map: getCoffeeSleeveTexture(), roughness: 0.8 })
     );
     sleeve.rotation.x = Math.PI / 2;
     sleeve.position.set(0, 0, -0.2);
     const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.126, 0.126, 0.045, 18), toyMat('#352824', { roughness: 0.42 }));
     lid.rotation.x = Math.PI / 2;
     lid.position.set(0, 0, -0.4);
-    addToonOutline(lid, 1.05);
+    addToonOutline(lid, 0.007);
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.22, 14), toyMat('#d4a359', { roughness: 0.32, metalness: 0.82, bump: false }));
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, 0, -0.5);
-    addToonOutline(tube, 1.06);
+    addToonOutline(tube, 0.006);
     g.add(drum, sleeve, lid, tube);
   }
 
   return g;
 }
 
+/** Upgraded vinyl-toy rubber duck projectile with normal-extruded cel outline & glossy beak/eyes. */
 function buildRubberDuckProjectile(): THREE.Group {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), mat('#ffe033', 0.45));
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), toyMat('#ffe033', { roughness: 0.36, bump: false }));
   body.scale.set(0.95, 0.82, 1.2);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), mat('#ffe033', 0.45));
+  addToonOutline(body, 0.012);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), toyMat('#ffe033', { roughness: 0.36, bump: false }));
   head.position.set(0, 0.18, -0.14);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 8), mat('#ff7b1c', 0.45));
+  addToonOutline(head, 0.011);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 10), toyMat('#ff7b1c', { roughness: 0.38, bump: false }));
   beak.rotation.x = -Math.PI / 2;
   beak.position.set(0, 0.16, -0.3);
+  addToonOutline(beak, 0.009);
+  const eyeMat = toyMat('#1e222b', { roughness: 0.2, bump: false });
+  [-0.065, 0.065].forEach((ex) => {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat);
+    e.position.set(ex, 0.22, -0.26);
+    g.add(e);
+  });
   g.add(body, head, beak);
   return g;
 }
 
+/** Upgraded toilet plunger projectile with toyMat wood + rubber cup + cel outline. */
 function buildPlungerProjectile(): THREE.Group {
   const g = new THREE.Group();
-  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 8), mat('#d4a373', 0.78));
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 10), toyMat('#d4a373', { roughness: 0.68 }));
   stick.rotation.x = Math.PI / 2;
   stick.position.set(0, 0, 0.22);
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 0.18, 12), mat('#d62828', 0.45));
+  addToonOutline(stick, 0.008);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 0.18, 14), toyMat('#e03131', { roughness: 0.34, bump: false }));
   cup.rotation.x = Math.PI / 2;
   cup.position.set(0, 0, -0.14);
-  g.add(stick, cup);
+  addToonOutline(cup, 0.011);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.138, 0.016, 8, 14), toyMat('#c92a2a', { roughness: 0.34, bump: false }));
+  lip.position.set(0, 0, -0.23);
+  g.add(stick, cup, lip);
   return g;
 }
 
+/** Upgraded coffee grenade cup projectile with shared `996` sleeve texture & cel outline. */
 function buildCoffeeProjectile(): THREE.Group {
   const g = new THREE.Group();
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.1, 0.28, 12), mat('#f4ede4', 0.8));
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.115, 0.11, 12), mat('#8d5524', 0.85));
-  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.148, 0.045, 12), mat('#2d221e', 0.5));
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.1, 0.28, 14), toyMat('#faf3ea', { roughness: 0.7 }));
+  addToonOutline(cup, 0.011);
+  const sleeve = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.134, 0.116, 0.11, 14),
+    new THREE.MeshStandardMaterial({ map: getCoffeeSleeveTexture(), roughness: 0.78 })
+  );
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.148, 0.045, 14), toyMat('#2d221e', { roughness: 0.42 }));
   lid.position.y = 0.16;
+  addToonOutline(lid, 0.01);
   g.add(cup, sleeve, lid);
   return g;
 }
 
+/** Ray-AABB intersection returning exact hit distance `t` AND struck face normal. */
 function rayIntersectAABB(
   origin: THREE.Vector3,
   dir: THREE.Vector3,
   box: AABB,
   maxDist: number
-): number | null {
+): RayHit | null {
   let tmin = 0;
   let tmax = maxDist;
+  let hitAxis = -1;
+  let hitSign = 1;
 
-  const checkAxis = (o: number, d: number, minB: number, maxB: number): boolean => {
+  const checkAxis = (axis: number, o: number, d: number, minB: number, maxB: number): boolean => {
     if (Math.abs(d) < 1e-6) return o >= minB && o <= maxB;
     const inv = 1 / d;
     let t1 = (minB - o) * inv;
     let t2 = (maxB - o) * inv;
-    if (t1 > t2) [t1, t2] = [t2, t1];
-    tmin = Math.max(tmin, t1);
+    let sign = -1;
+    if (t1 > t2) {
+      [t1, t2] = [t2, t1];
+      sign = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      hitAxis = axis;
+      hitSign = sign;
+    }
     tmax = Math.min(tmax, t2);
     return tmin <= tmax;
   };
 
-  if (!checkAxis(origin.x, dir.x, box.minX, box.maxX)) return null;
-  if (!checkAxis(origin.y, dir.y, box.minY, box.maxY)) return null;
-  if (!checkAxis(origin.z, dir.z, box.minZ, box.maxZ)) return null;
-  return tmin >= 0 && tmin <= maxDist ? tmin : null;
+  if (!checkAxis(0, origin.x, dir.x, box.minX, box.maxX)) return null;
+  if (!checkAxis(1, origin.y, dir.y, box.minY, box.maxY)) return null;
+  if (!checkAxis(2, origin.z, dir.z, box.minZ, box.maxZ)) return null;
+
+  if (tmin < 0 || tmin > maxDist) return null;
+  const normal = new THREE.Vector3(
+    hitAxis === 0 ? hitSign : 0,
+    hitAxis === 1 ? hitSign : 0,
+    hitAxis === 2 ? hitSign : 0
+  );
+  if (hitAxis === -1) normal.set(0, 1, 0);
+  return { t: tmin, normal };
+}
+
+/** Exact ray-plane intersection bounded by a walkable Ramp, returning the sloped surface normal. */
+function rayIntersectRamp(
+  origin: THREE.Vector3,
+  dir: THREE.Vector3,
+  ramp: Ramp,
+  maxDist: number
+): RayHit | null {
+  const run = ramp.dir === '+x' || ramp.dir === '-x' ? ramp.maxX - ramp.minX : ramp.maxZ - ramp.minZ;
+  const rise = ramp.yEnd - ramp.yStart;
+  const n = new THREE.Vector3(0, run, 0);
+  if (ramp.dir === '+x') n.x = -rise;
+  else if (ramp.dir === '-x') n.x = rise;
+  else if (ramp.dir === '+z') n.z = -rise;
+  else n.z = rise;
+  n.normalize();
+
+  const denom = n.dot(dir);
+  if (Math.abs(denom) < 1e-5) return null;
+
+  const p0 = new THREE.Vector3(
+    (ramp.minX + ramp.maxX) / 2,
+    getRampHeightAt(ramp, (ramp.minX + ramp.maxX) / 2, (ramp.minZ + ramp.maxZ) / 2),
+    (ramp.minZ + ramp.maxZ) / 2
+  );
+  const t = p0.sub(origin).dot(n) / denom;
+  if (t < 0 || t > maxDist) return null;
+
+  const hx = origin.x + dir.x * t;
+  const hz = origin.z + dir.z * t;
+  if (hx < ramp.minX || hx > ramp.maxX || hz < ramp.minZ || hz > ramp.maxZ) return null;
+  if (denom > 0) n.negate();
+  return { t, normal: n };
 }
 
 export class WeaponSystem {
@@ -249,10 +362,13 @@ export class WeaponSystem {
   public isReloading = false;
   public reloadProgress = 0;
   public recoilPitchKick = 0;
+  public screenShake = 0;
 
   private readonly scene: THREE.Scene;
+  private readonly vmScene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly boxes: AABB[];
+  private readonly ramps: Ramp[];
   private readonly audio: AudioSynth;
   private readonly onHit: (hit: HitEvent) => void;
 
@@ -272,32 +388,35 @@ export class WeaponSystem {
   private readonly effects: TransientFx[] = [];
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
+    vmScene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     boxes: AABB[],
+    ramps: Ramp[],
     audio: AudioSynth,
     initialCharId: CharacterId,
     onHit: (hit: HitEvent) => void
   ) {
     this.scene = scene;
+    this.vmScene = vmScene;
     this.camera = camera;
     this.boxes = boxes;
+    this.ramps = ramps;
     this.audio = audio;
     this.onHit = onHit;
 
+    // Lives inside dedicated vmScene -> zero weapon/hand clipping into walls!
     this.vmRoot.name = 'ViewModelRig';
-    this.camera.add(this.vmRoot);
-    if (!this.camera.parent) {
-      this.scene.add(this.camera);
-    }
+    this.vmScene.add(this.vmRoot);
 
     this.muzzleFlash = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.11, 0),
-      new THREE.MeshBasicMaterial({ color: '#fff3a1', transparent: true, opacity: 0.9 })
+      new THREE.MeshBasicMaterial({ color: '#fff3a1', transparent: true, opacity: 0.92 })
     );
-    this.muzzleFlash.position.set(0.28, -0.2, -1.02);
     this.muzzleFlash.visible = false;
     this.vmRoot.add(this.muzzleFlash);
 
@@ -346,8 +465,16 @@ export class WeaponSystem {
     }
     const w = WEAPONS[clamped];
     this.weaponMesh = buildWeaponViewModel(w.id);
-    this.weaponMesh.position.set(0.28, -0.22, -0.34);
+    this.weaponMesh.position.copy(WEAPON_MOUNT_POS);
     this.vmRoot.add(this.weaponMesh);
+
+    // Precisely align muzzle flash to this weapon's real barrel tip!
+    const [mx, my, mz] = w.muzzleLocalOffset;
+    this.muzzleFlash.position.set(
+      WEAPON_MOUNT_POS.x + mx,
+      WEAPON_MOUNT_POS.y + my,
+      WEAPON_MOUNT_POS.z + mz
+    );
 
     if (!silent) {
       this.audio.playSwap();
@@ -372,6 +499,21 @@ export class WeaponSystem {
     this.vmRoot.visible = visible;
   }
 
+  /** Computes the current weapon muzzle in main world space for crisp tracer & projectile spawns. */
+  private getPlayerWorldMuzzle(origin: THREE.Vector3, forward: THREE.Vector3, weapon: WeaponConfig): THREE.Vector3 {
+    this.tmpRight.crossVectors(forward, UP).normalize();
+    this.tmpUp.crossVectors(this.tmpRight, forward).normalize();
+    const [mx, my, mz] = weapon.muzzleLocalOffset;
+    const ox = WEAPON_MOUNT_POS.x + mx;
+    const oy = WEAPON_MOUNT_POS.y + my;
+    const oz = -(WEAPON_MOUNT_POS.z + mz); // forward distance in front of camera
+    return origin
+      .clone()
+      .addScaledVector(this.tmpRight, ox * 0.85)
+      .addScaledVector(this.tmpUp, oy * 0.85)
+      .addScaledVector(forward, Math.max(0.55, oz * 0.82));
+  }
+
   public tryPlayerFire(
     attackerId: string,
     attackerName: string,
@@ -392,13 +534,31 @@ export class WeaponSystem {
     this.muzzleTimer = 0.06;
     this.muzzleFlash.visible = true;
     this.muzzleFlash.rotation.z = Math.random() * Math.PI;
+    this.muzzleFlash.scale.setScalar(w.id === 'megaphone_shotgun' ? 1.35 : w.id === 'duck_bazooka' ? 1.2 : 0.9);
+
+    if (w.id === 'megaphone_shotgun') {
+      this.screenShake = Math.max(this.screenShake, 0.02);
+    } else if (w.id === 'duck_bazooka') {
+      this.screenShake = Math.max(this.screenShake, 0.015);
+    }
 
     const origin = new THREE.Vector3();
     const forward = new THREE.Vector3();
     this.camera.getWorldPosition(origin);
     this.camera.getWorldDirection(forward);
+    const muzzleWorld = this.getPlayerWorldMuzzle(origin, forward, w);
 
-    this.fireFromRay(attackerId, attackerName, origin, forward, w, targets, touchAimAssist ? 1.25 : 1.0, 1.0);
+    this.fireFromRay(
+      attackerId,
+      attackerName,
+      origin,
+      forward,
+      w,
+      targets,
+      touchAimAssist ? 1.25 : 1.0,
+      1.0,
+      muzzleWorld
+    );
 
     if (this.ammo[this.currentWeaponIdx] <= 0) {
       this.startReload();
@@ -414,7 +574,8 @@ export class WeaponSystem {
     weapon: WeaponConfig,
     targets: CombatTarget[],
     hitboxScale = 1.0,
-    sfxDistanceScale = 1.0
+    sfxDistanceScale = 1.0,
+    tracerStartOverride?: THREE.Vector3
   ): void {
     this.audio.playWeaponFire(weapon.sfxType, sfxDistanceScale);
 
@@ -428,13 +589,25 @@ export class WeaponSystem {
           rayDir.z += (Math.random() - 0.5) * weapon.spreadRad * 2;
           rayDir.normalize();
         }
-        this.resolveHitscanRay(attackerId, attackerName, origin, rayDir, weapon, targets, hitboxScale);
+        this.resolveHitscanRay(
+          attackerId,
+          attackerName,
+          origin,
+          rayDir,
+          weapon,
+          targets,
+          hitboxScale,
+          tracerStartOverride
+        );
       }
       if (weapon.id === 'megaphone_shotgun') {
-        this.spawnMegaphoneWave(origin, dir);
+        const waveStart = tracerStartOverride ?? origin.clone().addScaledVector(dir, 0.75);
+        this.spawnMegaphoneWave(waveStart, dir);
       }
     } else {
-      const spawnPos = origin.clone().addScaledVector(dir, 0.75);
+      const spawnPos = tracerStartOverride
+        ? tracerStartOverride.clone()
+        : origin.clone().addScaledVector(dir, 0.75);
       const speed = weapon.projectileSpeed ?? 24;
       const projDir = dir.clone();
       if (weapon.spreadRad > 0) {
@@ -465,6 +638,19 @@ export class WeaponSystem {
     }
   }
 
+  private findClosestWorldHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RayHit | null {
+    let best: RayHit | null = null;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const hit = rayIntersectAABB(origin, dir, this.boxes[i], best ? best.t : maxDist);
+      if (hit) best = hit;
+    }
+    for (let i = 0; i < this.ramps.length; i++) {
+      const hit = rayIntersectRamp(origin, dir, this.ramps[i], best ? best.t : maxDist);
+      if (hit) best = hit;
+    }
+    return best;
+  }
+
   private resolveHitscanRay(
     attackerId: string,
     attackerName: string,
@@ -472,14 +658,12 @@ export class WeaponSystem {
     dir: THREE.Vector3,
     weapon: WeaponConfig,
     targets: CombatTarget[],
-    hitboxScale: number
+    hitboxScale: number,
+    tracerStartOverride?: THREE.Vector3
   ): void {
     const maxDist = weapon.id === 'megaphone_shotgun' ? 20 : 65;
-    let bestWorldT = maxDist;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const t = rayIntersectAABB(origin, dir, this.boxes[i], bestWorldT);
-      if (t !== null && t < bestWorldT) bestWorldT = t;
-    }
+    const worldHit = this.findClosestWorldHit(origin, dir, maxDist);
+    const bestWorldT = worldHit ? worldHit.t : maxDist;
 
     let hitTarget: CombatTarget | null = null;
     let bestTargetT = bestWorldT;
@@ -494,15 +678,17 @@ export class WeaponSystem {
         minZ: target.pos.z - hr,
         maxZ: target.pos.z + hr,
       };
-      const t = rayIntersectAABB(origin, dir, box, bestTargetT);
-      if (t !== null && t < bestTargetT) {
-        bestTargetT = t;
+      const hit = rayIntersectAABB(origin, dir, box, bestTargetT);
+      if (hit && hit.t < bestTargetT) {
+        bestTargetT = hit.t;
         hitTarget = target;
       }
     }
 
     const endPos = origin.clone().addScaledVector(dir, bestTargetT);
-    const startPos = origin.clone().addScaledVector(dir, 0.55);
+    const startPos = tracerStartOverride
+      ? tracerStartOverride.clone()
+      : origin.clone().addScaledVector(dir, 0.55);
     this.spawnTracer(startPos, endPos, weapon.accentColor);
 
     if (hitTarget) {
@@ -524,30 +710,85 @@ export class WeaponSystem {
 
   private spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: string): void {
     const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-    const matLine = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.78 });
+    const matLine = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.82 });
     const line = new THREE.Line(geo, matLine);
     this.scene.add(line);
-    this.effects.push({ mesh: line, life: 0.08, maxLife: 0.08 });
+    this.effects.push({ mesh: line, life: 0.08, maxLife: 0.08, baseOpacity: 0.82 });
   }
 
+  /** Dual concentric megaphone shockwave rings (second ring slightly delayed!). */
   private spawnMegaphoneWave(origin: THREE.Vector3, dir: THREE.Vector3): void {
-    const ringGeo = new THREE.TorusGeometry(0.45, 0.075, 6, 18);
-    const ringMat = new THREE.MeshBasicMaterial({ color: '#ff8a8a', transparent: true, opacity: 0.85 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.copy(origin).addScaledVector(dir, 1.4);
-    ring.lookAt(ring.position.clone().add(dir));
-    this.scene.add(ring);
-    this.effects.push({
-      mesh: ring,
-      vel: dir.clone().multiplyScalar(18),
-      life: 0.28,
-      maxLife: 0.28,
-      grow: 7.5,
-    });
+    const spawnRing = (color: string, radius: number, tube: number, speed: number, grow: number, life: number, delay: number) => {
+      const ringGeo = new THREE.TorusGeometry(radius, tube, 8, 22);
+      const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.copy(origin).addScaledVector(dir, 0.55);
+      ring.lookAt(ring.position.clone().add(dir));
+      ring.visible = delay <= 0;
+      this.scene.add(ring);
+      this.effects.push({
+        mesh: ring,
+        vel: dir.clone().multiplyScalar(speed),
+        life,
+        maxLife: life,
+        delay,
+        grow,
+        baseOpacity: 0.85,
+      });
+    };
+
+    spawnRing('#ff6b6b', 0.32, 0.065, 19, 7.2, 0.26, 0);
+    spawnRing('#fff3bf', 0.24, 0.042, 16.5, 9.6, 0.32, 0.065);
+  }
+
+  private spawnFeatherBurst(pos: THREE.Vector3, count: number): void {
+    const featherGeo = getFeatherGeometry();
+    const palette = ['#fffdf5', '#fff8d6', '#ffe066'];
+
+    for (let i = 0; i < count; i++) {
+      const color = palette[i % 3 === 0 ? 2 : i % 2];
+      const m = new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.96,
+      });
+      const feather = new THREE.Mesh(featherGeo, m);
+      feather.position.copy(pos);
+      const scale = 0.75 + Math.random() * 0.85;
+      feather.scale.set(scale, scale, scale);
+      feather.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+
+      const speed = 4.5 + Math.random() * 6.5;
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        0.55 + Math.random() * 1.45,
+        (Math.random() - 0.5) * 2
+      )
+        .normalize()
+        .multiplyScalar(speed);
+      const angVel = new THREE.Vector3(
+        (Math.random() - 0.5) * 9,
+        (Math.random() - 0.5) * 9,
+        (Math.random() - 0.5) * 9
+      );
+      this.scene.add(feather);
+      this.effects.push({
+        mesh: feather,
+        vel,
+        angVel,
+        life: 0.95 + Math.random() * 0.45,
+        maxLife: 1.4,
+        feather: true,
+        drag: 2.2,
+        flutterPhase: Math.random() * Math.PI * 2,
+        baseOpacity: 0.96,
+      });
+    }
   }
 
   private spawnBurst(pos: THREE.Vector3, color: string, count: number, speed = 7.5): void {
-    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const geo = new THREE.SphereGeometry(0.085, 6, 6);
     for (let i = 0; i < count; i++) {
       const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
       const p = new THREE.Mesh(geo, m);
@@ -560,36 +801,64 @@ export class WeaponSystem {
         .normalize()
         .multiplyScalar(speed * (0.5 + Math.random() * 0.7));
       this.scene.add(p);
-      this.effects.push({ mesh: p, vel, life: 0.52, maxLife: 0.52 });
+      this.effects.push({ mesh: p, vel, life: 0.52, maxLife: 0.52, baseOpacity: 0.95 });
     }
   }
 
-  private detonateAoE(pos: THREE.Vector3, proj: ActiveProjectile, targets: CombatTarget[]): void {
+  private detonateAoE(
+    pos: THREE.Vector3,
+    hitNormal: THREE.Vector3,
+    proj: ActiveProjectile,
+    targets: CombatTarget[]
+  ): void {
     const radius = proj.weapon.aoeRadius ?? 4.5;
+    const normal = hitNormal.lengthSq() > 0.01 ? hitNormal.clone().normalize() : UP.clone();
+
     if (proj.weapon.id === 'duck_bazooka') {
       this.audio.playDuckExplode(0.85);
-      // Expanding yellow cartoon shock dome + feather burst
+      // Expanding yellow cartoon shock dome + crisp ring + fluttering feathers!
       const boom = new THREE.Mesh(
         new THREE.SphereGeometry(0.6, 12, 10),
-        new THREE.MeshBasicMaterial({ color: '#ffe033', transparent: true, opacity: 0.78 })
+        new THREE.MeshBasicMaterial({ color: '#ffe033', transparent: true, opacity: 0.76 })
       );
       boom.position.copy(pos);
       this.scene.add(boom);
-      this.effects.push({ mesh: boom, life: 0.28, maxLife: 0.28, grow: radius * 3.8 });
-      this.spawnBurst(pos, '#fff7cc', 12, 8.5);
-      this.spawnBurst(pos, '#ff922b', 5, 6.0);
+      this.effects.push({ mesh: boom, life: 0.28, maxLife: 0.28, grow: radius * 3.8, baseOpacity: 0.76 });
+
+      const shockRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.45, 0.06, 6, 20),
+        new THREE.MeshBasicMaterial({ color: '#fff3bf', transparent: true, opacity: 0.85 })
+      );
+      shockRing.position.copy(pos).addScaledVector(normal, 0.08);
+      shockRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      this.scene.add(shockRing);
+      this.effects.push({ mesh: shockRing, life: 0.34, maxLife: 0.34, grow: radius * 1.9, baseOpacity: 0.85 });
+
+      this.spawnFeatherBurst(pos, 18);
+      this.spawnBurst(pos, '#ff922b', 6, 6.2);
+
+      // Subtle camera shake if close to player
+      const camPos = new THREE.Vector3();
+      this.camera.getWorldPosition(camPos);
+      const d = camPos.distanceTo(pos);
+      if (d < 14) {
+        this.screenShake = Math.max(this.screenShake, 0.028 * (1 - d / 14));
+      }
     } else if (proj.weapon.id === 'coffee_launcher') {
       this.audio.playCoffeeSplash(0.9);
-      this.spawnBurst(pos, '#6b3e1f', 9, 5.5);
-      // Spawn steaming coffee puddle lasting 5s!
+      this.spawnBurst(pos, '#6b3e1f', 10, 5.5);
+
+      // Align puddle strictly to the struck surface normal (floor, ramp slope, or vertical wall!)
       const puddleMesh = new THREE.Mesh(
-        new THREE.CircleGeometry(radius * 0.78, 18),
-        new THREE.MeshBasicMaterial({ color: '#3b2416', transparent: true, opacity: 0.78 })
+        new THREE.CircleGeometry(radius * 0.76, 20),
+        new THREE.MeshBasicMaterial({ color: '#3b2416', transparent: true, opacity: 0.8, side: THREE.DoubleSide })
       );
-      puddleMesh.rotation.x = -Math.PI / 2;
-      puddleMesh.position.set(pos.x, Math.max(0.03, pos.y + 0.04), pos.z);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      puddleMesh.quaternion.copy(quat);
+      puddleMesh.position.copy(pos).addScaledVector(normal, 0.032);
+
       const steamMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius * 0.3, radius * 0.48, 1.1, 10, 1, true),
+        new THREE.CylinderGeometry(radius * 0.28, radius * 0.44, 0.95, 10, 1, true),
         new THREE.MeshBasicMaterial({
           color: '#f3e7dc',
           transparent: true,
@@ -598,13 +867,16 @@ export class WeaponSystem {
           depthWrite: false,
         })
       );
-      steamMesh.position.set(pos.x, Math.max(0.55, pos.y + 0.55), pos.z);
+      steamMesh.quaternion.setFromUnitVectors(UP, normal);
+      steamMesh.position.copy(pos).addScaledVector(normal, 0.52);
+
       this.scene.add(puddleMesh, steamMesh);
       this.puddles.push({
         mesh: puddleMesh,
         steamMesh,
         pos: pos.clone(),
-        radius: radius * 0.78,
+        normal,
+        radius: radius * 0.76,
         life: 5.0,
         attackerId: proj.attackerId,
         attackerName: proj.attackerName,
@@ -613,11 +885,9 @@ export class WeaponSystem {
       });
     }
 
-    // Apply splash damage & knockback
     for (const target of targets) {
       if (!target.alive) continue;
       if (target.id === proj.attackerId && proj.weapon.id === 'duck_bazooka') {
-        // Playful reduced self-knockback for rocket jumps, zero self-damage!
         const dist = target.pos.distanceTo(pos);
         if (dist < radius) {
           const kbDir = target.pos.clone().sub(pos);
@@ -668,6 +938,7 @@ export class WeaponSystem {
     this.swayTime += dt;
 
     if (this.cooldownTimer > 0) this.cooldownTimer = Math.max(0, this.cooldownTimer - dt);
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 0.14);
 
     if (this.isReloading) {
       const w = this.getCurrentWeapon();
@@ -697,7 +968,7 @@ export class WeaponSystem {
     );
     this.vmRoot.rotation.x = this.isReloading ? -0.45 * Math.sin(this.reloadProgress * Math.PI) : this.recoilOffset * 1.4;
 
-    // Update projectiles
+    // Update projectiles with exact AABB + ramp face normal detection
     const hitboxMult = touchAimAssist ? 1.25 : 1.0;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -708,42 +979,39 @@ export class WeaponSystem {
       const stepDist = p.vel.length() * dt;
       this.tmpDir.copy(p.vel).normalize();
 
-      let hitWall = false;
-      let hitPos = prevPos.clone().addScaledVector(this.tmpDir, stepDist);
-      for (let b = 0; b < this.boxes.length; b++) {
-        const t = rayIntersectAABB(prevPos, this.tmpDir, this.boxes[b], stepDist);
-        if (t !== null) {
-          hitWall = true;
-          hitPos = prevPos.clone().addScaledVector(this.tmpDir, t);
-          break;
-        }
-      }
+      const worldHit = this.findClosestWorldHit(prevPos, this.tmpDir, stepDist);
+      let hitWall = worldHit !== null;
+      let hitPos = worldHit
+        ? prevPos.clone().addScaledVector(this.tmpDir, worldHit.t)
+        : prevPos.clone().addScaledVector(this.tmpDir, stepDist);
+      let hitNormal = worldHit ? worldHit.normal.clone() : UP.clone();
 
       let hitTarget: CombatTarget | null = null;
-      if (!hitWall) {
-        for (const target of targets) {
-          if (!target.alive || target.id === p.attackerId) continue;
-          const r = target.radius * hitboxMult + 0.16;
-          const box: AABB = {
-            minX: target.pos.x - r,
-            maxX: target.pos.x + r,
-            minY: target.pos.y,
-            maxY: target.pos.y + target.height,
-            minZ: target.pos.z - r,
-            maxZ: target.pos.z + r,
-          };
-          const t = rayIntersectAABB(prevPos, this.tmpDir, box, stepDist);
-          if (t !== null) {
-            hitTarget = target;
-            hitPos = prevPos.clone().addScaledVector(this.tmpDir, t);
-            break;
-          }
+      const targetMaxT = worldHit ? worldHit.t : stepDist;
+      for (const target of targets) {
+        if (!target.alive || target.id === p.attackerId) continue;
+        const r = target.radius * hitboxMult + 0.16;
+        const box: AABB = {
+          minX: target.pos.x - r,
+          maxX: target.pos.x + r,
+          minY: target.pos.y,
+          maxY: target.pos.y + target.height,
+          minZ: target.pos.z - r,
+          maxZ: target.pos.z + r,
+        };
+        const hit = rayIntersectAABB(prevPos, this.tmpDir, box, targetMaxT);
+        if (hit) {
+          hitTarget = target;
+          hitWall = false;
+          hitPos = prevPos.clone().addScaledVector(this.tmpDir, hit.t);
+          hitNormal = UP.clone();
+          break;
         }
       }
 
       if (hitTarget || hitWall || p.life <= 0) {
         if (p.weapon.fireMode === 'aoe') {
-          this.detonateAoE(hitPos, p, targets);
+          this.detonateAoE(hitPos, hitNormal, p, targets);
         } else if (hitTarget) {
           if (p.weapon.id === 'plunger_sniper') {
             this.audio.playPlungerPop(0.95);
@@ -778,15 +1046,15 @@ export class WeaponSystem {
       }
     }
 
-    // Update coffee puddles (5s hazard applying coffee_jitter!)
+    // Update coffee puddles
     for (let i = this.puddles.length - 1; i >= 0; i--) {
       const pud = this.puddles[i];
       pud.life -= dt;
       pud.tickTimer -= dt;
-      pud.steamMesh.rotation.y += dt * 1.1;
-      pud.steamMesh.position.y = Math.max(0.55, pud.pos.y + 0.55) + Math.sin(this.swayTime * 4 + i) * 0.08;
+      const pulse = Math.sin(this.swayTime * 4 + i) * 0.08;
+      pud.steamMesh.position.copy(pud.pos).addScaledVector(pud.normal, 0.52 + pulse);
       if (pud.life < 1.0) {
-        (pud.mesh.material as THREE.MeshBasicMaterial).opacity = 0.78 * pud.life;
+        (pud.mesh.material as THREE.MeshBasicMaterial).opacity = 0.8 * pud.life;
         (pud.steamMesh.material as THREE.MeshBasicMaterial).opacity = 0.24 * pud.life;
       }
 
@@ -797,7 +1065,7 @@ export class WeaponSystem {
           const dx = t.pos.x - pud.pos.x;
           const dz = t.pos.z - pud.pos.z;
           const dy = Math.abs(t.pos.y - pud.pos.y);
-          if (dx * dx + dz * dz <= pud.radius * pud.radius && dy < 1.4) {
+          if (dx * dx + dz * dz <= pud.radius * pud.radius && dy < 1.5) {
             this.onHit({
               attackerId: pud.attackerId,
               attackerName: pud.attackerName,
@@ -822,13 +1090,34 @@ export class WeaponSystem {
       }
     }
 
-    // Update transient FX
+    // Update transient FX (including delayed megaphone ring & fluttering feathers!)
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
+      if (fx.delay && fx.delay > 0) {
+        fx.delay -= dt;
+        if (fx.delay <= 0) fx.mesh.visible = true;
+        continue;
+      }
       fx.life -= dt;
       if (fx.vel) {
-        fx.mesh.position.addScaledVector(fx.vel, dt);
-        if (!fx.grow) fx.vel.y -= 18 * dt;
+        if (fx.feather) {
+          const dragMul = Math.max(0, 1 - (fx.drag ?? 2.2) * dt);
+          fx.vel.x *= dragMul;
+          fx.vel.z *= dragMul;
+          fx.vel.y = Math.max(-2.1, fx.vel.y - 4.2 * dt); // gentle floaty descent!
+          const flutter = Math.sin(this.swayTime * 6.5 + (fx.flutterPhase ?? 0)) * 0.9;
+          fx.mesh.position.x += (fx.vel.x + flutter) * dt;
+          fx.mesh.position.y += fx.vel.y * dt;
+          fx.mesh.position.z += fx.vel.z * dt;
+        } else {
+          fx.mesh.position.addScaledVector(fx.vel, dt);
+          if (!fx.grow) fx.vel.y -= 18 * dt;
+        }
+      }
+      if (fx.angVel) {
+        fx.mesh.rotation.x += fx.angVel.x * dt;
+        fx.mesh.rotation.y += fx.angVel.y * dt;
+        fx.mesh.rotation.z += fx.angVel.z * dt;
       }
       if (fx.grow) {
         const s = 1 + (1 - fx.life / fx.maxLife) * fx.grow;
@@ -836,7 +1125,8 @@ export class WeaponSystem {
       }
       const mesh = fx.mesh as THREE.Mesh | THREE.Line;
       if (mesh.material && 'opacity' in mesh.material) {
-        (mesh.material as THREE.Material & { opacity: number }).opacity = Math.max(0, fx.life / fx.maxLife);
+        const alpha = Math.max(0, fx.life / fx.maxLife) * (fx.baseOpacity ?? 1);
+        (mesh.material as THREE.Material & { opacity: number }).opacity = alpha;
       }
       if (fx.life <= 0) {
         this.scene.remove(fx.mesh);
@@ -872,18 +1162,21 @@ export class WeaponSystem {
     obj.traverse((child) => {
       if (child.userData.isOutline) return;
       const m = child as THREE.Mesh;
-      if (m.geometry) geos.add(m.geometry);
+      if (m.geometry && !m.geometry.userData?.shared) geos.add(m.geometry);
       if (m.material) {
         if (Array.isArray(m.material)) m.material.forEach((x) => mats.add(x));
         else mats.add(m.material);
       }
     });
+    mats.forEach((m) => {
+      disposeOwnedMaterialTextures(m);
+      if (!m.userData?.shared) m.dispose();
+    });
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
   }
 
   public dispose(): void {
-    this.camera.remove(this.vmRoot);
+    this.vmScene.remove(this.vmRoot);
     this.disposeSubtree(this.vmRoot);
     this.projectiles.forEach((p) => {
       this.scene.remove(p.mesh);
@@ -898,5 +1191,9 @@ export class WeaponSystem {
       this.scene.remove(fx.mesh);
       this.disposeSubtree(fx.mesh);
     });
+    if (sharedFeatherGeo) {
+      sharedFeatherGeo.dispose();
+      sharedFeatherGeo = null;
+    }
   }
 }

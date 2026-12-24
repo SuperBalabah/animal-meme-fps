@@ -1,15 +1,16 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PhysicsWorld, Ramp } from '../engine/Physics';
 import {
   createACGrillTexture,
-  createBarrierTexture,
-  createCrateTexture,
-  createDeckTileTexture,
-  createParapetTexture,
-  createRooftopTileTexture,
+  createBarrierTextureSet,
+  createCrateTextureSet,
+  createDeckTileTextureSet,
+  createParapetTextureSet,
+  createRooftopTileTextureSet,
   createSkylineWindowTexture,
   createVendingMachineTexture,
-  createWoodPlankTexture,
+  createWoodPlankTextureSet,
   toyMat,
 } from '../engine/StylizedMaterials';
 
@@ -25,6 +26,60 @@ const ARENA_SIZE = 48;
 const HALF = ARENA_SIZE / 2;
 const PLATFORM_Y = 3.2;
 
+function mergeOrThrow(geos: THREE.BufferGeometry[], name: string): THREE.BufferGeometry {
+  const normalized = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  const merged = mergeGeometries(normalized, false);
+  normalized.forEach((g) => g.dispose());
+  if (!merged) {
+    throw new Error(`Failed to merge geometries for ${name}`);
+  }
+  return merged;
+}
+
+/** Creates a world-positioned, optionally Y-rotated BoxGeometry with exact face-proportional UVs. */
+function makeBoxGeo(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  rotY = 0,
+  uvRepeatPerMeterU = 0,
+  uvRepeatPerMeterV = 0
+): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  if (uvRepeatPerMeterU > 0 || uvRepeatPerMeterV > 0) {
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+    // BoxGeometry face order: +x(d,h), -x(d,h), +y(w,d), -y(w,d), +z(w,h), -z(w,h)
+    const faceDims: Array<[number, number]> = [
+      [d, h],
+      [d, h],
+      [w, d],
+      [w, d],
+      [w, h],
+      [w, h],
+    ];
+    for (let f = 0; f < 6; f++) {
+      const [fw, fh] = faceDims[f];
+      const su = uvRepeatPerMeterU > 0 ? Math.max(0.35, fw * uvRepeatPerMeterU) : 1;
+      const sv = uvRepeatPerMeterV > 0 ? Math.max(0.35, fh * uvRepeatPerMeterV) : 1;
+      for (let v = 0; v < 4; v++) {
+        const idx = f * 4 + v;
+        uv.setXY(idx, uv.getX(idx) * su, uv.getY(idx) * sv);
+      }
+    }
+    uv.needsUpdate = true;
+  }
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY),
+    new THREE.Vector3(1, 1, 1)
+  );
+  geo.applyMatrix4(m);
+  return geo;
+}
+
 function addBoxMeshAndCollider(
   group: THREE.Group,
   physics: PhysicsWorld,
@@ -34,7 +89,7 @@ function addBoxMeshAndCollider(
   w: number,
   h: number,
   d: number,
-  material: THREE.Material,
+  material: THREE.Material | THREE.Material[],
   tag?: string,
   receiveShadow = true,
   castShadow = true
@@ -55,6 +110,26 @@ function addBoxMeshAndCollider(
     tag,
   });
   return mesh;
+}
+
+/** Collects 4 outer-edge hollow yellow trim strips strictly surrounding a platform top (never covering deckTex!). */
+function collectHollowPlatformTrim(
+  out: THREE.BufferGeometry[],
+  cx: number,
+  topY: number,
+  cz: number,
+  w: number,
+  d: number,
+  rimThick = 0.16,
+  rimHeight = 0.22
+): void {
+  // Top flush at topY - 0.004 to guarantee zero overlap & zero Z-fighting against deckTex
+  const y = topY - 0.004 - rimHeight / 2;
+  const fullW = w + rimThick * 2;
+  out.push(makeBoxGeo(fullW, rimHeight, rimThick, cx, y, cz - d / 2 - rimThick / 2));
+  out.push(makeBoxGeo(fullW, rimHeight, rimThick, cx, y, cz + d / 2 + rimThick / 2));
+  out.push(makeBoxGeo(rimThick, rimHeight, d, cx - w / 2 - rimThick / 2, y, cz));
+  out.push(makeBoxGeo(rimThick, rimHeight, d, cx + w / 2 + rimThick / 2, y, cz));
 }
 
 function addRampMeshAndCollider(
@@ -91,20 +166,26 @@ function addRampMeshAndCollider(
   deck.receiveShadow = true;
   group.add(deck);
 
-  // Cute raised wooden side curbs so ramps read unmistakably like a crafted diorama!
-  if (isX) {
-    [-1, 1].forEach((side) => {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(slopeLen + 0.08, 0.36, 0.18), curbMat);
-      curb.position.set(
-        (ramp.minX + ramp.maxX) / 2,
-        (ramp.yStart + ramp.yEnd) / 2 + 0.08,
-        (ramp.minZ + ramp.maxZ) / 2 + side * (d / 2 - 0.08)
-      );
-      curb.rotation.z = ramp.dir === '+x' ? angle : -angle;
-      curb.castShadow = true;
-      group.add(curb);
-    });
-  }
+  // Raised wooden side curbs for all ramp orientations
+  [-1, 1].forEach((side) => {
+    const curb = new THREE.Mesh(
+      isX
+        ? new THREE.BoxGeometry(slopeLen + 0.08, 0.36, 0.18)
+        : new THREE.BoxGeometry(0.18, 0.36, slopeLen + 0.08),
+      curbMat
+    );
+    curb.position.set(
+      (ramp.minX + ramp.maxX) / 2 + (isX ? 0 : side * (w / 2 - 0.08)),
+      (ramp.yStart + ramp.yEnd) / 2 + 0.08,
+      (ramp.minZ + ramp.maxZ) / 2 + (isX ? side * (d / 2 - 0.08) : 0)
+    );
+    if (ramp.dir === '+x') curb.rotation.z = angle;
+    if (ramp.dir === '-x') curb.rotation.z = -angle;
+    if (ramp.dir === '+z') curb.rotation.x = -angle;
+    if (ramp.dir === '-z') curb.rotation.x = angle;
+    curb.castShadow = true;
+    group.add(curb);
+  });
 
   // Side support wedge
   const shape = new THREE.Shape();
@@ -137,45 +218,31 @@ function addRampMeshAndCollider(
   physics.addRamp(ramp);
 }
 
-/** Wooden pergola canopy frame casting playful striped golden-hour shadows on 2nd floor! */
-function addPergola(
-  group: THREE.Group,
+/** Collects wooden pergola geometry into shared post & beam arrays (reduces 26 draw calls -> 2!). */
+function collectPergolaGeos(
+  postOut: THREE.BufferGeometry[],
+  beamOut: THREE.BufferGeometry[],
   cx: number,
   baseY: number,
   cz: number,
   w: number,
-  d: number,
-  postMat: THREE.Material,
-  beamMat: THREE.Material
+  d: number
 ): void {
   const h = 3.1;
-  const corners = [
+  [
     [-w / 2, -d / 2],
     [w / 2, -d / 2],
     [-w / 2, d / 2],
     [w / 2, d / 2],
-  ];
-  corners.forEach(([ox, oz]) => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, h, 0.24), postMat);
-    post.position.set(cx + ox, baseY + h / 2, cz + oz);
-    post.castShadow = true;
-    post.receiveShadow = true;
-    group.add(post);
+  ].forEach(([ox, oz]) => {
+    postOut.push(makeBoxGeo(0.24, h, 0.24, cx + ox, baseY + h / 2, cz + oz));
   });
 
-  // Main crossbeams
   [-d / 2, d / 2].forEach((oz) => {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.22, 0.22), beamMat);
-    beam.position.set(cx, baseY + h + 0.08, cz + oz);
-    beam.castShadow = true;
-    group.add(beam);
+    beamOut.push(makeBoxGeo(w + 0.8, 0.22, 0.22, cx, baseY + h + 0.08, cz + oz));
   });
-  // Slatted shade rafters
   for (let i = -3; i <= 3; i++) {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, d + 0.9), beamMat);
-    slat.position.set(cx + (i * w) / 6.5, baseY + h + 0.22, cz);
-    slat.castShadow = true;
-    group.add(slat);
+    beamOut.push(makeBoxGeo(0.16, 0.12, d + 0.9, cx + (i * w) / 6.5, baseY + h + 0.22, cz));
   }
 }
 
@@ -195,7 +262,10 @@ function addBuntingString(
     pts.push(p);
   }
   const ropeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.035, 5, false);
-  const rope = new THREE.Mesh(ropeGeo, new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.8 }));
+  const rope = new THREE.Mesh(
+    ropeGeo,
+    new THREE.MeshStandardMaterial({ color: '#3b4252', roughness: 0.82 })
+  );
   group.add(rope);
 
   const flagGeo = new THREE.ConeGeometry(0.28, 0.56, 3);
@@ -236,13 +306,12 @@ function addWaterTower(group: THREE.Group, x: number, z: number): void {
   const tankMat = toyMat('#eef3f7', { roughness: 0.55 });
   const stripeMat = toyMat('#ff6b35', { roughness: 0.6 });
 
-  const legs = [
+  [
     [-1.4, -1.4],
     [1.4, -1.4],
     [-1.4, 1.4],
     [1.4, 1.4],
-  ];
-  legs.forEach(([lx, lz]) => {
+  ].forEach(([lx, lz]) => {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 5.2, 8), legMat);
     leg.position.set(lx, 2.6, lz);
     leg.castShadow = true;
@@ -269,7 +338,7 @@ function addWaterTower(group: THREE.Group, x: number, z: number): void {
   group.add(tower);
 }
 
-/** Cute rooftop stairwell penthouse shed (`RF`) outside the west wall. */
+/** Cute rooftop stairwell penthouse shed outside the west wall. */
 function addPenthouseShed(group: THREE.Group, x: number, z: number): void {
   const shed = new THREE.Group();
   shed.position.set(x, 0, z);
@@ -313,48 +382,68 @@ export function buildRooftopArena(): ArenaResult {
   group.name = 'RooftopArena';
   const physics = new PhysicsWorld();
 
-  const floorTex = createRooftopTileTexture();
-  const deckTex = createDeckTileTexture();
-  const woodTex = createWoodPlankTexture(2, 1);
-  const crateTex = createCrateTexture();
-  const barrierTex = createBarrierTexture();
-  const parapetTex = createParapetTexture();
+  // Paired PBR SurfaceTextureSets (albedo + roughnessMap + bumpMap!)
+  const floorSet = createRooftopTileTextureSet(12, 12);
+  const deckSet = createDeckTileTextureSet(4, 3);
+  const woodSet = createWoodPlankTextureSet(2, 1);
+  const crateSet = createCrateTextureSet();
+  const barrierSet = createBarrierTextureSet();
+  const parapetSet = createParapetTextureSet(6, 1);
   const acGrillTex = createACGrillTexture();
   const windowTex = createSkylineWindowTexture();
   const vendTex = createVendingMachineTexture();
 
+  // When roughnessMap is provided, scalar roughness=1.0 passes the map range directly
   const floorMat = new THREE.MeshStandardMaterial({
-    map: floorTex,
-    roughness: 0.86,
+    map: floorSet.map,
+    roughnessMap: floorSet.roughnessMap,
+    bumpMap: floorSet.bumpMap,
+    bumpScale: 0.032,
+    roughness: 1.0,
     metalness: 0.02,
-    envMapIntensity: 0.55,
+    envMapIntensity: 0.6,
   });
   const platformMat = new THREE.MeshStandardMaterial({
-    map: deckTex,
-    roughness: 0.72,
-    metalness: 0.05,
-    envMapIntensity: 0.7,
+    map: deckSet.map,
+    roughnessMap: deckSet.roughnessMap,
+    bumpMap: deckSet.bumpMap,
+    bumpScale: 0.026,
+    roughness: 1.0,
+    metalness: 0.06,
+    envMapIntensity: 0.78,
   });
   const platformSideMat = toyMat('#94a4b8', { roughness: 0.78 });
   const parapetMat = new THREE.MeshStandardMaterial({
-    map: parapetTex,
-    roughness: 0.88,
+    map: parapetSet.map,
+    roughnessMap: parapetSet.roughnessMap,
+    bumpMap: parapetSet.bumpMap,
+    bumpScale: 0.028,
+    roughness: 1.0,
     metalness: 0.02,
   });
   const capMat = toyMat('#ff7e4f', { roughness: 0.58 });
   const woodMat = new THREE.MeshStandardMaterial({
-    map: woodTex,
-    roughness: 0.78,
-    metalness: 0.02,
+    map: woodSet.map,
+    roughnessMap: woodSet.roughnessMap,
+    bumpMap: woodSet.bumpMap,
+    bumpScale: 0.028,
+    roughness: 1.0,
+    metalness: 0.04,
   });
   const crateMat = new THREE.MeshStandardMaterial({
-    map: crateTex,
-    roughness: 0.78,
-    metalness: 0.02,
+    map: crateSet.map,
+    roughnessMap: crateSet.roughnessMap,
+    bumpMap: crateSet.bumpMap,
+    bumpScale: 0.036,
+    roughness: 1.0,
+    metalness: 0.05,
   });
   const barrierMat = new THREE.MeshStandardMaterial({
-    map: barrierTex,
-    roughness: 0.84,
+    map: barrierSet.map,
+    roughnessMap: barrierSet.roughnessMap,
+    bumpMap: barrierSet.bumpMap,
+    bumpScale: 0.024,
+    roughness: 1.0,
     metalness: 0.04,
   });
   const railMat = toyMat('#3f4f64', { roughness: 0.42, metalness: 0.52 });
@@ -364,7 +453,7 @@ export function buildRooftopArena(): ArenaResult {
   // Main rooftop slab (y = 0 top surface)
   addBoxMeshAndCollider(group, physics, 0, -1, 0, ARENA_SIZE, 2, ARENA_SIZE, floorMat, 'floor', true, false);
 
-  // Subtle lower building facade underneath rooftop so camera views over edge feel grounded!
+  // Subtle lower building facade underneath rooftop
   const buildingBase = new THREE.Mesh(
     new THREE.BoxGeometry(ARENA_SIZE + 0.6, 26, ARENA_SIZE + 0.6),
     new THREE.MeshStandardMaterial({ map: windowTex, color: '#e6dfd4', roughness: 0.9 })
@@ -372,33 +461,35 @@ export function buildRooftopArena(): ArenaResult {
   buildingBase.position.y = -15;
   group.add(buildingBase);
 
-  // Playful central sports-court rooftop markings
+  // Playful central sports-court rooftop markings (ALL lit MeshStandardMaterial so shadows land cleanly!)
   const courtFill = new THREE.Mesh(
     new THREE.CircleGeometry(6.0, 40),
-    new THREE.MeshStandardMaterial({ color: '#f3d9bf', roughness: 0.9 })
+    new THREE.MeshStandardMaterial({ color: '#f3d9bf', roughness: 0.88, metalness: 0.02, envMapIntensity: 0.45 })
   );
   courtFill.rotation.x = -Math.PI / 2;
-  courtFill.position.y = 0.01;
+  courtFill.position.y = 0.012;
   courtFill.receiveShadow = true;
   group.add(courtFill);
 
   const plazaRing = new THREE.Mesh(
     new THREE.RingGeometry(5.55, 6.2, 40),
-    new THREE.MeshBasicMaterial({ color: '#ff7a45', side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ color: '#ff7a45', roughness: 0.72, metalness: 0.02, envMapIntensity: 0.45 })
   );
   plazaRing.rotation.x = -Math.PI / 2;
-  plazaRing.position.y = 0.02;
+  plazaRing.position.y = 0.018;
+  plazaRing.receiveShadow = true;
   group.add(plazaRing);
 
   const innerRing = new THREE.Mesh(
     new THREE.RingGeometry(2.55, 2.85, 32),
-    new THREE.MeshBasicMaterial({ color: '#2ec4b6', side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ color: '#2ec4b6', roughness: 0.7, metalness: 0.02, envMapIntensity: 0.45 })
   );
   innerRing.rotation.x = -Math.PI / 2;
-  innerRing.position.y = 0.02;
+  innerRing.position.y = 0.018;
+  innerRing.receiveShadow = true;
   group.add(innerRing);
 
-  // Perimeter parapet walls with grounding baseboards & terracotta coping
+  // Perimeter parapet walls
   const parapetH = 1.25;
   const parapetT = 0.9;
   addBoxMeshAndCollider(group, physics, 0, parapetH / 2, -HALF + parapetT / 2, ARENA_SIZE, parapetH, parapetT, parapetMat, 'wall');
@@ -406,21 +497,22 @@ export function buildRooftopArena(): ArenaResult {
   addBoxMeshAndCollider(group, physics, -HALF + parapetT / 2, parapetH / 2, 0, parapetT, parapetH, ARENA_SIZE - parapetT * 2, parapetMat, 'wall');
   addBoxMeshAndCollider(group, physics, HALF - parapetT / 2, parapetH / 2, 0, parapetT, parapetH, ARENA_SIZE - parapetT * 2, parapetMat, 'wall');
 
-  const capGeoNS = new THREE.BoxGeometry(ARENA_SIZE + 0.16, 0.18, parapetT + 0.2);
-  const capN = new THREE.Mesh(capGeoNS, capMat);
-  capN.position.set(0, parapetH + 0.09, -HALF + parapetT / 2);
-  capN.castShadow = true;
-  const capS = capN.clone();
-  capS.position.z = HALF - parapetT / 2;
-  group.add(capN, capS);
-
-  const capGeoEW = new THREE.BoxGeometry(parapetT + 0.2, 0.18, ARENA_SIZE + 0.16);
-  const capW = new THREE.Mesh(capGeoEW, capMat);
-  capW.position.set(-HALF + parapetT / 2, parapetH + 0.09, 0);
-  capW.castShadow = true;
-  const capE = capW.clone();
-  capE.position.x = HALF - parapetT / 2;
-  group.add(capW, capE);
+  // Merged terracotta parapet caps (4 -> 1 draw call)
+  const capMesh = new THREE.Mesh(
+    mergeOrThrow(
+      [
+        makeBoxGeo(ARENA_SIZE + 0.16, 0.18, parapetT + 0.2, 0, parapetH + 0.09, -HALF + parapetT / 2),
+        makeBoxGeo(ARENA_SIZE + 0.16, 0.18, parapetT + 0.2, 0, parapetH + 0.09, HALF - parapetT / 2),
+        makeBoxGeo(parapetT + 0.2, 0.18, ARENA_SIZE + 0.16, -HALF + parapetT / 2, parapetH + 0.09, 0),
+        makeBoxGeo(parapetT + 0.2, 0.18, ARENA_SIZE + 0.16, HALF - parapetT / 2, parapetH + 0.09, 0),
+      ],
+      'parapetCaps'
+    ),
+    capMat
+  );
+  capMesh.castShadow = true;
+  capMesh.receiveShadow = true;
+  group.add(capMesh);
 
   // Invisible upper boundary walls
   const boundH = 7;
@@ -429,7 +521,7 @@ export function buildRooftopArena(): ArenaResult {
   physics.addBox({ minX: -HALF - 0.5, maxX: -HALF + 0.3, minY: parapetH, maxY: boundH, minZ: -HALF, maxZ: HALF, tag: 'bound' });
   physics.addBox({ minX: HALF - 0.3, maxX: HALF + 0.5, minY: parapetH, maxY: boundH, minZ: -HALF, maxZ: HALF, tag: 'bound' });
 
-  // Perimeter safety fence posts + continuous horizontal steel rails
+  // Perimeter safety fence posts (InstancedMesh) + merged steel rails (4 -> 1 draw call)
   const railPosts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.055, 0.055, 1.05, 8), railMat, 20);
   const dummy = new THREE.Object3D();
   let postIdx = 0;
@@ -452,27 +544,39 @@ export function buildRooftopArena(): ArenaResult {
   railPosts.instanceMatrix.needsUpdate = true;
   group.add(railPosts);
 
-  const railBarNS = new THREE.Mesh(new THREE.BoxGeometry(ARENA_SIZE - 1, 0.08, 0.08), railMat);
-  railBarNS.position.set(0, parapetH + 1.08, -HALF + 0.45);
-  const railBarS = railBarNS.clone();
-  railBarS.position.z = HALF - 0.45;
-  const railBarEW = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, ARENA_SIZE - 1), railMat);
-  railBarEW.position.set(-HALF + 0.45, parapetH + 1.08, 0);
-  const railBarE = railBarEW.clone();
-  railBarE.position.x = HALF - 0.45;
-  group.add(railBarNS, railBarS, railBarEW, railBarE);
+  const railBars = new THREE.Mesh(
+    mergeOrThrow(
+      [
+        makeBoxGeo(ARENA_SIZE - 1, 0.08, 0.08, 0, parapetH + 1.08, -HALF + 0.45),
+        makeBoxGeo(ARENA_SIZE - 1, 0.08, 0.08, 0, parapetH + 1.08, HALF - 0.45),
+        makeBoxGeo(0.08, 0.08, ARENA_SIZE - 1, -HALF + 0.45, parapetH + 1.08, 0),
+        makeBoxGeo(0.08, 0.08, ARENA_SIZE - 1, HALF - 0.45, parapetH + 1.08, 0),
+      ],
+      'railBars'
+    ),
+    railMat
+  );
+  group.add(railBars);
 
-  // Two 2nd-floor elevated rooftop platforms (NW & SE) with crisp slate deck tiles + yellow drop edge!
-  const warnStripeMat = toyMat('#ffd43b', { roughness: 0.6 });
-  addBoxMeshAndCollider(group, physics, -11.5, PLATFORM_Y / 2, -13, 13, PLATFORM_Y, 9, [
-    platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat,
-  ] as unknown as THREE.Material, 'platform_nw');
-  const nwTrim = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.22, 9.2), warnStripeMat);
-  nwTrim.position.set(-11.5, PLATFORM_Y - 0.1, -13);
-  group.add(nwTrim);
-  const nwBase = new THREE.Mesh(new THREE.BoxGeometry(13.24, 0.3, 9.24), trimDarkMat);
-  nwBase.position.set(-11.5, 0.15, -13);
-  group.add(nwBase);
+  // Two 2nd-floor elevated rooftop platforms (NW & SE) with HOLLOW 4-strip yellow drop-edge trims!
+  const warnStripeMat = toyMat('#ffd43b', { roughness: 0.56 });
+  const trimGeos: THREE.BufferGeometry[] = [];
+  const baseGeos: THREE.BufferGeometry[] = [];
+
+  addBoxMeshAndCollider(
+    group,
+    physics,
+    -11.5,
+    PLATFORM_Y / 2,
+    -13,
+    13,
+    PLATFORM_Y,
+    9,
+    [platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat],
+    'platform_nw'
+  );
+  collectHollowPlatformTrim(trimGeos, -11.5, PLATFORM_Y, -13, 13, 9, 0.16, 0.22);
+  baseGeos.push(makeBoxGeo(13.24, 0.3, 9.24, -11.5, 0.15, -13));
 
   addRampMeshAndCollider(
     group,
@@ -483,15 +587,27 @@ export function buildRooftopArena(): ArenaResult {
     toyMat('#9f642c', { roughness: 0.8 })
   );
 
-  addBoxMeshAndCollider(group, physics, 11.5, PLATFORM_Y / 2, 13, 13, PLATFORM_Y, 9, [
-    platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat,
-  ] as unknown as THREE.Material, 'platform_se');
-  const seTrim = new THREE.Mesh(new THREE.BoxGeometry(13.2, 0.22, 9.2), warnStripeMat);
-  seTrim.position.set(11.5, PLATFORM_Y - 0.1, 13);
-  group.add(seTrim);
-  const seBase = new THREE.Mesh(new THREE.BoxGeometry(13.24, 0.3, 9.24), trimDarkMat);
-  seBase.position.set(11.5, 0.15, 13);
-  group.add(seBase);
+  addBoxMeshAndCollider(
+    group,
+    physics,
+    11.5,
+    PLATFORM_Y / 2,
+    13,
+    13,
+    PLATFORM_Y,
+    9,
+    [platformSideMat, platformSideMat, platformMat, platformSideMat, platformSideMat, platformSideMat],
+    'platform_se'
+  );
+  collectHollowPlatformTrim(trimGeos, 11.5, PLATFORM_Y, 13, 13, 9, 0.16, 0.22);
+  baseGeos.push(makeBoxGeo(13.24, 0.3, 9.24, 11.5, 0.15, 13));
+
+  const trimMesh = new THREE.Mesh(mergeOrThrow(trimGeos, 'platformTrims'), warnStripeMat);
+  trimMesh.castShadow = true;
+  trimMesh.receiveShadow = true;
+  const baseMesh = new THREE.Mesh(mergeOrThrow(baseGeos, 'platformBases'), trimDarkMat);
+  baseMesh.receiveShadow = true;
+  group.add(trimMesh, baseMesh);
 
   addRampMeshAndCollider(
     group,
@@ -502,9 +618,18 @@ export function buildRooftopArena(): ArenaResult {
     toyMat('#9f642c', { roughness: 0.8 })
   );
 
-  // Wooden pergolas on both 2nd-floor platforms (striking shadow silhouettes!)
-  addPergola(group, -14.2, PLATFORM_Y, -13.0, 5.2, 6.2, toyMat('#8c582d'), toyMat('#b97b42'));
-  addPergola(group, 14.2, PLATFORM_Y, 13.0, 5.2, 6.2, toyMat('#8c582d'), toyMat('#b97b42'));
+  // Merged wooden pergolas on both 2nd-floor platforms (26 boxes -> 2 draw calls!)
+  const pergolaPostGeos: THREE.BufferGeometry[] = [];
+  const pergolaBeamGeos: THREE.BufferGeometry[] = [];
+  collectPergolaGeos(pergolaPostGeos, pergolaBeamGeos, -14.2, PLATFORM_Y, -13.0, 5.2, 6.2);
+  collectPergolaGeos(pergolaPostGeos, pergolaBeamGeos, 14.2, PLATFORM_Y, 13.0, 5.2, 6.2);
+
+  const pergolaPosts = new THREE.Mesh(mergeOrThrow(pergolaPostGeos, 'pergolaPosts'), toyMat('#8c582d'));
+  pergolaPosts.castShadow = true;
+  pergolaPosts.receiveShadow = true;
+  const pergolaBeams = new THREE.Mesh(mergeOrThrow(pergolaBeamGeos, 'pergolaBeams'), toyMat('#b97b42'));
+  pergolaBeams.castShadow = true;
+  group.add(pergolaPosts, pergolaBeams);
 
   // Festive colorful bunting flags strung overhead across the arena!
   addBuntingString(
@@ -548,7 +673,7 @@ export function buildRooftopArena(): ArenaResult {
   wallCap.position.set(17.5, 4.28, -5.5);
   group.add(wallCap);
 
-  // Charming glowing cartoon Vending Machine tucked cleanly next to East alley wall!
+  // Glowing cartoon Vending Machine tucked cleanly next to East alley wall
   const vendBodyMat = toyMat('#e74c3c', { roughness: 0.45, metalness: 0.15 });
   const vendFrontMat = new THREE.MeshStandardMaterial({
     map: vendTex,
@@ -566,11 +691,11 @@ export function buildRooftopArena(): ArenaResult {
     1.1,
     2.5,
     1.8,
-    [vendBodyMat, vendFrontMat, vendBodyMat, vendBodyMat, vendBodyMat, vendBodyMat] as unknown as THREE.Material,
+    [vendBodyMat, vendFrontMat, vendBodyMat, vendBodyMat, vendBodyMat, vendBodyMat],
     'vending_machine'
   );
 
-  // --- Instanced framed wooden shipping crates ---
+  // --- Merged wooden shipping crates with per-box exact UVs (15 boxes -> 1 draw call, zero stretch!) ---
   const crateSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
     { x: -3.4, y: 0.7, z: -2.6, sx: 1.5, sy: 1.4, sz: 1.5 },
     { x: -3.4, y: 0.7, z: -1.0, sx: 1.4, sy: 1.4, sz: 1.4 },
@@ -589,15 +714,9 @@ export function buildRooftopArena(): ArenaResult {
     { x: 14.8, y: PLATFORM_Y + 0.65, z: 15.6, sx: 1.5, sy: 1.3, sz: 1.5 },
   ];
 
-  const crateMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), crateMat, crateSpecs.length);
-  crateMesh.castShadow = true;
-  crateMesh.receiveShadow = true;
-  crateSpecs.forEach((c, i) => {
-    dummy.position.set(c.x, c.y, c.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(c.sx, c.sy, c.sz);
-    dummy.updateMatrix();
-    crateMesh.setMatrixAt(i, dummy.matrix);
+  const crateGeos: THREE.BufferGeometry[] = [];
+  crateSpecs.forEach((c) => {
+    crateGeos.push(makeBoxGeo(c.sx, c.sy, c.sz, c.x, c.y, c.z, 0));
     physics.addBox({
       minX: c.x - c.sx / 2,
       maxX: c.x + c.sx / 2,
@@ -608,10 +727,12 @@ export function buildRooftopArena(): ArenaResult {
       tag: 'crate',
     });
   });
-  crateMesh.instanceMatrix.needsUpdate = true;
+  const crateMesh = new THREE.Mesh(mergeOrThrow(crateGeos, 'crates'), crateMat);
+  crateMesh.castShadow = true;
+  crateMesh.receiveShadow = true;
   group.add(crateMesh);
 
-  // --- Instanced striped concrete half-barriers ---
+  // --- Merged striped concrete half-barriers with face-width proportional UVs (zero stripe stretch!) ---
   const barrierSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
     { x: 0, y: 0.55, z: -7.5, sx: 4.2, sy: 1.1, sz: 0.7 },
     { x: 0, y: 0.55, z: 7.5, sx: 4.2, sy: 1.1, sz: 0.7 },
@@ -623,15 +744,10 @@ export function buildRooftopArena(): ArenaResult {
     { x: -11.5, y: 0.55, z: 15.5, sx: 3.4, sy: 1.1, sz: 0.7 },
   ];
 
-  const barrierMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), barrierMat, barrierSpecs.length);
-  barrierMesh.castShadow = true;
-  barrierMesh.receiveShadow = true;
-  barrierSpecs.forEach((b, i) => {
-    dummy.position.set(b.x, b.y, b.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(b.sx, b.sy, b.sz);
-    dummy.updateMatrix();
-    barrierMesh.setMatrixAt(i, dummy.matrix);
+  const barrierGeos: THREE.BufferGeometry[] = [];
+  barrierSpecs.forEach((b) => {
+    // Repeat caution stripe horizontally ~every 2.1m, keep vertical V=1 exact so stripe band height stays crisp
+    barrierGeos.push(makeBoxGeo(b.sx, b.sy, b.sz, b.x, b.y, b.z, 0, 1 / 2.1, 0));
     physics.addBox({
       minX: b.x - b.sx / 2,
       maxX: b.x + b.sx / 2,
@@ -642,48 +758,78 @@ export function buildRooftopArena(): ArenaResult {
       tag: 'barrier',
     });
   });
-  barrierMesh.instanceMatrix.needsUpdate = true;
+  const barrierMesh = new THREE.Mesh(mergeOrThrow(barrierGeos, 'barriers'), barrierMat);
+  barrierMesh.castShadow = true;
+  barrierMesh.receiveShadow = true;
   group.add(barrierMesh);
 
-  // --- Instanced detailed AC outdoor units with louvered fan grill canvas ---
-  const acSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
-    { x: -10, y: PLATFORM_Y + 0.7, z: -15.6, sx: 2.0, sy: 1.4, sz: 1.3 },
-    { x: -7.5, y: PLATFORM_Y + 0.7, z: -15.6, sx: 2.0, sy: 1.4, sz: 1.3 },
-    { x: 10, y: PLATFORM_Y + 0.7, z: 15.6, sx: 2.0, sy: 1.4, sz: 1.3 },
-    { x: 7.5, y: PLATFORM_Y + 0.7, z: 15.6, sx: 2.0, sy: 1.4, sz: 1.3 },
-    { x: 14.2, y: 0.75, z: -19.5, sx: 2.2, sy: 1.5, sz: 1.4 },
-    { x: -14.2, y: 0.75, z: 19.5, sx: 2.2, sy: 1.5, sz: 1.4 },
-    { x: -20.5, y: 0.75, z: 1.5, sx: 1.4, sy: 1.5, sz: 2.2 },
-    { x: 20.5, y: 0.75, z: 14.5, sx: 1.4, sy: 1.5, sz: 2.2 },
+  // --- Properly oriented AC outdoor units: fan grill ONLY on front (+Z local), metal casing on back & sides! ---
+  const acSpecs: Array<{
+    x: number;
+    y: number;
+    z: number;
+    w: number;
+    h: number;
+    d: number;
+    rotY: number;
+  }> = [
+    // NW platform facing +Z toward arena center
+    { x: -10, y: PLATFORM_Y + 0.7, z: -15.6, w: 2.0, h: 1.4, d: 1.3, rotY: 0 },
+    { x: -7.5, y: PLATFORM_Y + 0.7, z: -15.6, w: 2.0, h: 1.4, d: 1.3, rotY: 0 },
+    // SE platform facing -Z toward arena center
+    { x: 10, y: PLATFORM_Y + 0.7, z: 15.6, w: 2.0, h: 1.4, d: 1.3, rotY: Math.PI },
+    { x: 7.5, y: PLATFORM_Y + 0.7, z: 15.6, w: 2.0, h: 1.4, d: 1.3, rotY: Math.PI },
+    // North & South edge units facing inward
+    { x: 14.2, y: 0.75, z: -19.5, w: 2.2, h: 1.5, d: 1.4, rotY: 0 },
+    { x: -14.2, y: 0.75, z: 19.5, w: 2.2, h: 1.5, d: 1.4, rotY: Math.PI },
+    // West & East side units properly rotated 90° so fan faces inward (+X / -X) onto the walkway!
+    { x: -20.5, y: 0.75, z: 1.5, w: 2.2, h: 1.5, d: 1.4, rotY: Math.PI / 2 },
+    { x: 20.5, y: 0.75, z: 14.5, w: 2.2, h: 1.5, d: 1.4, rotY: -Math.PI / 2 },
   ];
 
-  const acBodyMat = toyMat('#e6edf3', { roughness: 0.65, metalness: 0.14 });
-  const acFrontMat = new THREE.MeshStandardMaterial({ map: acGrillTex, roughness: 0.6, metalness: 0.12 });
-  const acMesh = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    [acBodyMat, acBodyMat, acBodyMat, acBodyMat, acFrontMat, acFrontMat],
-    acSpecs.length
-  );
-  acMesh.castShadow = true;
-  acMesh.receiveShadow = true;
-  acSpecs.forEach((a, i) => {
-    dummy.position.set(a.x, a.y, a.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(a.sx, a.sy, a.sz);
-    dummy.updateMatrix();
-    acMesh.setMatrixAt(i, dummy.matrix);
+  const acBodyMat = toyMat('#e6edf3', { roughness: 0.62, metalness: 0.16 });
+  const acFrontMat = new THREE.MeshStandardMaterial({
+    map: acGrillTex,
+    roughness: 0.54,
+    metalness: 0.16,
+  });
+
+  const acBodyGeos: THREE.BufferGeometry[] = [];
+  const acFrontGeos: THREE.BufferGeometry[] = [];
+  acSpecs.forEach((a) => {
+    acBodyGeos.push(makeBoxGeo(a.w, a.h, a.d, a.x, a.y, a.z, a.rotY));
+
+    // Front louvered fan panel sits flush slightly outside local +Z face (only 2 tris per unit!)
+    const panel = new THREE.PlaneGeometry(a.w * 0.96, a.h * 0.94);
+    const localPos = new THREE.Vector3(0, 0, a.d / 2 + 0.012);
+    const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a.rotY);
+    localPos.applyQuaternion(quat).add(new THREE.Vector3(a.x, a.y, a.z));
+    const mat4 = new THREE.Matrix4().compose(localPos, quat, new THREE.Vector3(1, 1, 1));
+    panel.applyMatrix4(mat4);
+    acFrontGeos.push(panel);
+
+    // Axis-aligned world bounds account for 90° rotation
+    const rotated = Math.abs(Math.sin(a.rotY)) > 0.5;
+    const bx = rotated ? a.d : a.w;
+    const bz = rotated ? a.w : a.d;
     physics.addBox({
-      minX: a.x - a.sx / 2,
-      maxX: a.x + a.sx / 2,
-      minY: a.y - a.sy / 2,
-      maxY: a.y + a.sy / 2,
-      minZ: a.z - a.sz / 2,
-      maxZ: a.z + a.sz / 2,
+      minX: a.x - bx / 2,
+      maxX: a.x + bx / 2,
+      minY: a.y - a.h / 2,
+      maxY: a.y + a.h / 2,
+      minZ: a.z - bz / 2,
+      maxZ: a.z + bz / 2,
       tag: 'ac_unit',
     });
   });
-  acMesh.instanceMatrix.needsUpdate = true;
-  group.add(acMesh);
+
+  // Only 2 draw calls total for all 8 AC units (was 6+ via multi-material!)
+  const acBodyMesh = new THREE.Mesh(mergeOrThrow(acBodyGeos, 'acBodies'), acBodyMat);
+  acBodyMesh.castShadow = true;
+  acBodyMesh.receiveShadow = true;
+  const acFrontMesh = new THREE.Mesh(mergeOrThrow(acFrontGeos, 'acFronts'), acFrontMat);
+  acFrontMesh.receiveShadow = true;
+  group.add(acBodyMesh, acFrontMesh);
 
   // --- Instanced traffic cones with crisp white reflective collar ---
   const conePositions: Array<[number, number, number]> = [
@@ -714,7 +860,7 @@ export function buildRooftopArena(): ArenaResult {
   coneBase.instanceMatrix.needsUpdate = true;
   group.add(coneMesh, coneBand, coneBase);
 
-  // --- Cute potted terracotta rooftop bushes (corner charm, InstancedMesh!) ---
+  // --- Potted terracotta rooftop bushes (InstancedMesh) ---
   const potPositions: Array<[number, number, number]> = [
     [-21.8, 0, -21.8], [21.8, 0, -21.8], [-21.8, 0, 21.8], [21.8, 0, 21.8],
     [-21.8, 0, -5], [21.8, 0, 5], [-6.2, PLATFORM_Y, -16.2], [6.2, PLATFORM_Y, 16.2],
@@ -744,7 +890,7 @@ export function buildRooftopArena(): ArenaResult {
   bushes.instanceMatrix.needsUpdate = true;
   group.add(pots, bushes);
 
-  // Exterior anime rooftop landmarks (outside arena walls, zero collision interference!)
+  // Exterior anime rooftop landmarks
   addWaterTower(group, -28.5, -24.5);
   addPenthouseShed(group, -28.5, 6.0);
 

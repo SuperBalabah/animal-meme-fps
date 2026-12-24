@@ -5,6 +5,7 @@ import { AssetManager } from './engine/AssetManager';
 import { AudioSynth } from './engine/AudioSynth';
 import { createPlayerBody, PhysicsBody } from './engine/Physics';
 import { SceneManager } from './engine/SceneManager';
+import { disposeSharedStylizedResources } from './engine/StylizedMaterials';
 import { buildRooftopArena } from './game/ArenaBuilder';
 import { BotManager } from './game/BotManager';
 import { ControlModeSetting, PlayerController } from './game/PlayerController';
@@ -65,6 +66,7 @@ function createApp(): void {
   let slowTimer = 0;
   let plungerTimer = 0;
   let jitterTimer = 0;
+  let coffeeRoll = 0;
   let debugVisible = false;
   let toastTimer: number | null = null;
   let fps = 60;
@@ -181,8 +183,10 @@ function createApp(): void {
 
   const weaponSystem = new WeaponSystem(
     sceneManager.scene,
+    sceneManager.vmScene,
     sceneManager.camera,
     arena.physics.boxes,
+    arena.physics.ramps,
     audio,
     selectedCharId,
     handleHit
@@ -400,8 +404,10 @@ function createApp(): void {
     slowTimer = 0;
     plungerTimer = 0;
     jitterTimer = 0;
+    coffeeRoll = 0;
     weaponSystem.refillAllAmmo();
     controller.resetOrientation(yaw, -0.04);
+    sceneManager.camera.rotation.z = 0;
   };
 
   resetBtn.addEventListener('click', () => {
@@ -419,6 +425,8 @@ function createApp(): void {
 
     if (phase === 'paused') {
       isFiring = false;
+      coffeeRoll = 0;
+      sceneManager.camera.rotation.z = 0;
       titleEl.textContent = '暫停／切換角色';
       subtitleEl.textContent = '隨時可以換角、調整 AI 人數、靈敏度與音量。';
       primaryBtn.textContent = '繼續大亂鬥';
@@ -558,14 +566,25 @@ function createApp(): void {
 
         controller.syncCamera(playerBody, dt, moveInput.sprinting);
 
-        // Apply subtle recoil kick + coffee jitter shake to camera
+        // Apply recoil kick + smooth coffee jitter roll (always decays cleanly back to 0!) + megaphone/duck shake
         if (weaponSystem.recoilPitchKick > 0.001) {
           sceneManager.camera.rotation.x += weaponSystem.recoilPitchKick * 0.55;
         }
         if (jitterTimer > 0) {
-          sceneManager.camera.rotation.z = Math.sin(now * 0.055) * 0.025;
+          coffeeRoll = Math.sin(now * 0.055) * 0.025;
           sceneManager.camera.rotation.x += Math.cos(now * 0.072) * 0.008;
+        } else if (Math.abs(coffeeRoll) > 0.0005) {
+          coffeeRoll *= Math.exp(-dt * 12);
+        } else {
+          coffeeRoll = 0;
         }
+        const shakeAmt = weaponSystem.screenShake;
+        const shakeZ = shakeAmt > 0.0005 ? (Math.random() - 0.5) * shakeAmt * 0.9 : 0;
+        if (shakeAmt > 0.0005) {
+          sceneManager.camera.rotation.x += (Math.random() - 0.5) * shakeAmt;
+          sceneManager.camera.rotation.y += (Math.random() - 0.5) * shakeAmt * 0.6;
+        }
+        sceneManager.camera.rotation.z = coffeeRoll + shakeZ;
       }
 
       const pSpeed = Math.hypot(playerBody.vel.x, playerBody.vel.z);
@@ -668,6 +687,7 @@ function createApp(): void {
     controller.dispose();
     touchUI.dispose();
     sceneManager.dispose();
+    disposeSharedStylizedResources();
   });
 }
 

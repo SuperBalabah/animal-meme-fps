@@ -6,6 +6,8 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export interface LoadedCharacterGLB {
   root: THREE.Group;
+  rightHandAnchor: THREE.Object3D;
+  hasBoneAnchor: boolean;
   mixer: THREE.AnimationMixer | null;
   playClip: (state: 'idle' | 'run' | 'jump') => void;
   update: (dt: number) => void;
@@ -33,7 +35,8 @@ export class AssetManager {
   constructor() {
     this.baseUrl = (import.meta.env.BASE_URL || './').replace(/\/?$/, '/');
     this.dracoLoader = new DRACOLoader();
-    this.dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+    // Self-hosted Draco decoder under `public/draco/` -> works fully offline & without CDN dependency!
+    this.dracoLoader.setDecoderPath(`${this.baseUrl}draco/`);
     this.loader = new GLTFLoader();
     this.loader.setDRACOLoader(this.dracoLoader);
     this.loader.setMeshoptDecoder(MeshoptDecoder);
@@ -89,7 +92,8 @@ export class AssetManager {
    */
   public async tryInstantiateCharacter(
     id: string,
-    targetHeight = 1.7
+    targetHeight = 1.7,
+    rotationOffsetY = 0
   ): Promise<LoadedCharacterGLB | null> {
     const gltf = await this.fetchGLTF(id);
     if (!gltf) return null;
@@ -98,7 +102,11 @@ export class AssetManager {
     const wrapper = new THREE.Group();
     wrapper.name = `GLB_${id}`;
 
-    // Measure and normalize height + feet-at-y=0 pivot
+    // Measure and normalize height + feet-at-y=0 pivot + optional per-character face-forward offset
+    if (Math.abs(rotationOffsetY) > 1e-4) {
+      cloned.rotation.y = rotationOffsetY;
+      cloned.updateMatrixWorld(true);
+    }
     const box = new THREE.Box3().setFromObject(cloned);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
@@ -109,8 +117,12 @@ export class AssetManager {
     cloned.scale.multiplyScalar(scale);
     cloned.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
 
+    let handBone: THREE.Object3D | null = null;
     const stdMats: THREE.MeshStandardMaterial[] = [];
     cloned.traverse((obj) => {
+      if (!handBone && /mixamorig:?righthand|righthand|hand_r|r_hand|wrist_r|weapon_r/i.test(obj.name)) {
+        handBone = obj;
+      }
       const m = obj as THREE.Mesh;
       if (m.isMesh) {
         m.castShadow = true;
@@ -122,6 +134,19 @@ export class AssetManager {
       }
     });
     wrapper.add(cloned);
+
+    let rightHandAnchor: THREE.Object3D;
+    let hasBoneAnchor = false;
+    if (handBone) {
+      rightHandAnchor = handBone;
+      hasBoneAnchor = true;
+    } else {
+      const fallback = new THREE.Group();
+      fallback.name = 'GLB_RightHandFallback';
+      fallback.position.set(0.36, targetHeight * 0.56, 0.22);
+      wrapper.add(fallback);
+      rightHandAnchor = fallback;
+    }
 
     // Wire Mixamo-compatible Idle / Run / Jump clips
     let mixer: THREE.AnimationMixer | null = null;
@@ -157,6 +182,8 @@ export class AssetManager {
 
     return {
       root: wrapper,
+      rightHandAnchor,
+      hasBoneAnchor,
       mixer,
       playClip,
       update: (dt: number) => mixer?.update(dt),
