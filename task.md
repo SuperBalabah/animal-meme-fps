@@ -11,11 +11,11 @@
   - [x] 實作 `SceneManager`、`Physics`、`ArenaBuilder`
   - [x] 實作 `PlayerController` 與 `TouchControlsUI`
   - [x] 驗證 `npm run build` 與物理／靜態資源檢查
-- [ ] **Milestone 2：五位角色、五把武器與 AI 機器人**
-  - [ ] 建立 `src/data/characters.ts` 與 `src/data/weapons.ts`
-  - [ ] 實作 `CharacterFactory` 與 `WeaponFactory`
-  - [ ] 實作 `AudioSynth` 與 3 種異常狀態 HUD 特效
-  - [ ] 實作 `BotManager`
+- [x] **Milestone 2：五位角色、五把武器與 AI 機器人**
+  - [x] 建立 `src/data/characters.ts` 與 `src/data/weapons.ts`（含「喔啊啊欸欸」、「日久見仁勳」）
+  - [x] 實作 `CharacterFactory`（5 位公仔＋頭頂血條＋第一人稱專屬雙手）與 `WeaponFactory`（5 把武器＋彈道＋咖啡漬＋羽毛爆炸）
+  - [x] 實作 `AudioSynth` 與 3 種異常狀態 HUD 特效（釘書機減速、馬桶吸盤 2s 遮罩、咖啡抖動加速）
+  - [x] 實作 `BotManager`（可調 0/3/4/5 隻 AI、巡邏／射擊／擊退／3s 重生）
 - [ ] **Milestone 3：Trystero 多人連線與對戰循環**
   - [ ] 實作 `NetworkManager`（P2P、20Hz 插值、Host 接管）
   - [ ] 實作 `MatchManager`、`LobbyUI`、`HudUI`

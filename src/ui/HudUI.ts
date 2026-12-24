@@ -1,0 +1,249 @@
+import { CharacterConfig } from '../data/characters';
+import { WEAPONS, WeaponConfig } from '../data/weapons';
+
+export interface HudSnapshot {
+  hp: number;
+  maxHp: number;
+  kills: number;
+  deaths: number;
+  weaponIdx: number;
+  ammo: number;
+  isReloading: boolean;
+  reloadProgress: number;
+  respawnSec: number;
+  slowActive: boolean;
+  jitterActive: boolean;
+  plungerActive: boolean;
+  character: CharacterConfig;
+  touchMode: boolean;
+  visible: boolean;
+}
+
+export class HudUI {
+  private readonly root: HTMLDivElement;
+  private readonly crosshair: HTMLDivElement;
+  private readonly hpFill: HTMLDivElement;
+  private readonly hpText: HTMLSpanElement;
+  private readonly scoreBadge: HTMLDivElement;
+  private readonly skillBadge: HTMLDivElement;
+  private readonly ammoText: HTMLDivElement;
+  private readonly weaponName: HTMLDivElement;
+  private readonly reloadBar: HTMLDivElement;
+  private readonly weaponSlots: HTMLButtonElement[] = [];
+  private readonly killFeed: HTMLDivElement;
+  private readonly statusBar: HTMLDivElement;
+  private readonly plungerOverlay: HTMLDivElement;
+  private readonly damageFlash: HTMLDivElement;
+  private readonly coffeeVignette: HTMLDivElement;
+  private readonly respawnOverlay: HTMLDivElement;
+  private readonly respawnNumber: HTMLDivElement;
+
+  private hitMarkerTimer = 0;
+  private damageFlashTimer = 0;
+  private lastWeaponIdx = -1;
+
+  constructor(parent: HTMLElement, onWeaponSelect: (idx: number) => void) {
+    this.root = document.createElement('div');
+    this.root.className = 'game-hud hidden';
+
+    // Crosshair with hitmarker ticks
+    this.crosshair = document.createElement('div');
+    this.crosshair.className = 'crosshair';
+    const hm = document.createElement('div');
+    hm.className = 'hitmarker';
+    this.crosshair.appendChild(hm);
+
+    // Damage & coffee screen vignettes
+    this.damageFlash = document.createElement('div');
+    this.damageFlash.className = 'damage-flash';
+    this.coffeeVignette = document.createElement('div');
+    this.coffeeVignette.className = 'coffee-vignette';
+
+    // Translucent Red Toilet Plunger Blind Overlay (2s!)
+    this.plungerOverlay = document.createElement('div');
+    this.plungerOverlay.className = 'plunger-overlay hidden';
+    this.plungerOverlay.innerHTML = `
+      <svg viewBox="0 0 260 260" class="plunger-svg" aria-hidden="true">
+        <defs>
+          <radialGradient id="cupGrad" cx="42%" cy="35%" r="62%">
+            <stop offset="0%" stop-color="#ff6b6b" stop-opacity="0.9"/>
+            <stop offset="70%" stop-color="#d62828" stop-opacity="0.86"/>
+            <stop offset="100%" stop-color="#8b1414" stop-opacity="0.9"/>
+          </radialGradient>
+        </defs>
+        <rect x="118" y="4" width="24" height="96" rx="10" fill="#c7955d" opacity="0.82"/>
+        <ellipse cx="130" cy="145" rx="92" ry="86" fill="url(#cupGrad)"/>
+        <ellipse cx="130" cy="158" rx="68" ry="62" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="6"/>
+        <circle cx="96" cy="112" r="14" fill="rgba(255,255,255,0.28)"/>
+        <text x="130" y="160" text-anchor="middle" fill="rgba(255,255,255,0.92)" font-size="22" font-weight="900">啵！</text>
+      </svg>
+    `;
+
+    // Kill feed (top-right, under top buttons)
+    this.killFeed = document.createElement('div');
+    this.killFeed.className = 'kill-feed';
+
+    // Score & Skill placeholder pill (top-left under badge)
+    this.scoreBadge = document.createElement('div');
+    this.scoreBadge.className = 'score-pill';
+    this.scoreBadge.textContent = '擊殺 0 · 陣亡 0';
+
+    this.skillBadge = document.createElement('div');
+    this.skillBadge.className = 'skill-pill';
+
+    // Status pill bar
+    this.statusBar = document.createElement('div');
+    this.statusBar.className = 'status-bar';
+
+    // Bottom-left HP bar
+    const hpWrap = document.createElement('div');
+    hpWrap.className = 'hp-card';
+    const hpTrack = document.createElement('div');
+    hpTrack.className = 'hp-track';
+    this.hpFill = document.createElement('div');
+    this.hpFill.className = 'hp-fill';
+    hpTrack.appendChild(this.hpFill);
+    this.hpText = document.createElement('span');
+    this.hpText.className = 'hp-text';
+    this.hpText.textContent = '100';
+    hpWrap.append(hpTrack, this.hpText);
+
+    // Bottom-right Weapon & Ammo card (desktop + compact mobile positioning)
+    const ammoWrap = document.createElement('div');
+    ammoWrap.className = 'ammo-card';
+    this.weaponName = document.createElement('div');
+    this.weaponName.className = 'weapon-name';
+    this.ammoText = document.createElement('div');
+    this.ammoText.className = 'ammo-text';
+    const reloadTrack = document.createElement('div');
+    reloadTrack.className = 'reload-track';
+    this.reloadBar = document.createElement('div');
+    this.reloadBar.className = 'reload-fill';
+    reloadTrack.appendChild(this.reloadBar);
+
+    const slotStrip = document.createElement('div');
+    slotStrip.className = 'weapon-slots';
+    WEAPONS.forEach((w: WeaponConfig, idx: number) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'weapon-slot';
+      btn.innerHTML = `<span class="slot-num">${idx + 1}</span><span>${w.shortName}</span>`;
+      btn.addEventListener('click', () => onWeaponSelect(idx));
+      this.weaponSlots.push(btn);
+      slotStrip.appendChild(btn);
+    });
+
+    ammoWrap.append(this.weaponName, this.ammoText, reloadTrack, slotStrip);
+
+    // Respawn countdown overlay
+    this.respawnOverlay = document.createElement('div');
+    this.respawnOverlay.className = 'respawn-overlay hidden';
+    const rLabel = document.createElement('div');
+    rLabel.className = 'respawn-label';
+    rLabel.textContent = '你被轟下去了！準備重生';
+    this.respawnNumber = document.createElement('div');
+    this.respawnNumber.className = 'respawn-number';
+    this.respawnNumber.textContent = '3';
+    this.respawnOverlay.append(rLabel, this.respawnNumber);
+
+    this.root.append(
+      this.damageFlash,
+      this.coffeeVignette,
+      this.plungerOverlay,
+      this.crosshair,
+      this.scoreBadge,
+      this.skillBadge,
+      this.killFeed,
+      this.statusBar,
+      hpWrap,
+      ammoWrap,
+      this.respawnOverlay
+    );
+    parent.appendChild(this.root);
+  }
+
+  public triggerHitMarker(isKill = false): void {
+    this.hitMarkerTimer = isKill ? 0.28 : 0.14;
+    this.crosshair.classList.add('hit');
+    this.crosshair.classList.toggle('kill', isKill);
+  }
+
+  public triggerDamageFlash(): void {
+    this.damageFlashTimer = 0.24;
+    this.damageFlash.classList.add('visible');
+  }
+
+  public pushKillFeed(text: string): void {
+    const item = document.createElement('div');
+    item.className = 'kill-item';
+    item.textContent = text;
+    this.killFeed.prepend(item);
+    while (this.killFeed.children.length > 4) {
+      this.killFeed.lastChild?.remove();
+    }
+    window.setTimeout(() => {
+      item.classList.add('fade');
+      window.setTimeout(() => item.remove(), 350);
+    }, 4200);
+  }
+
+  public update(dt: number, snap: HudSnapshot): void {
+    this.root.classList.toggle('hidden', !snap.visible);
+    this.root.classList.toggle('touch-layout', snap.touchMode);
+    if (!snap.visible) return;
+
+    if (this.hitMarkerTimer > 0) {
+      this.hitMarkerTimer -= dt;
+      if (this.hitMarkerTimer <= 0) {
+        this.crosshair.classList.remove('hit', 'kill');
+      }
+    }
+    if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer -= dt;
+      if (this.damageFlashTimer <= 0) {
+        this.damageFlash.classList.remove('visible');
+      }
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
+    this.hpFill.style.width = `${hpPct}%`;
+    this.hpFill.style.background =
+      hpPct > 50 ? 'linear-gradient(90deg,#2ec4b6,#5eead4)' : hpPct > 25 ? '#ffd43b' : '#ff5a5f';
+    this.hpText.textContent = `${Math.ceil(snap.hp)} HP`;
+
+    this.scoreBadge.textContent = `${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
+    this.skillBadge.textContent = `技能預留：${snap.character.skill.name}（${snap.character.skill.cooldownSec}s）`;
+
+    const w = WEAPONS[snap.weaponIdx];
+    this.weaponName.textContent = w.name;
+    this.ammoText.textContent = snap.isReloading
+      ? '換彈中…'
+      : `${snap.ammo} / ${w.magSize}`;
+    this.reloadBar.style.width = snap.isReloading ? `${Math.round(snap.reloadProgress * 100)}%` : '0%';
+
+    if (this.lastWeaponIdx !== snap.weaponIdx) {
+      this.lastWeaponIdx = snap.weaponIdx;
+      this.weaponSlots.forEach((btn, i) => btn.classList.toggle('active', i === snap.weaponIdx));
+    }
+
+    // Status overlays
+    this.plungerOverlay.classList.toggle('hidden', !snap.plungerActive);
+    this.coffeeVignette.classList.toggle('visible', snap.jitterActive);
+    const statuses: string[] = [];
+    if (snap.slowActive) statuses.push('📎 被釘住了 -35%');
+    if (snap.jitterActive) statuses.push('☕ 咖啡因過量 +25%');
+    if (snap.plungerActive) statuses.push('🪠 視線受阻');
+    this.statusBar.innerHTML = statuses.map((s) => `<span class="status-chip">${s}</span>`).join('');
+
+    // Respawn overlay
+    const dead = snap.respawnSec > 0;
+    this.respawnOverlay.classList.toggle('hidden', !dead);
+    if (dead) {
+      this.respawnNumber.textContent = String(Math.ceil(snap.respawnSec));
+    }
+  }
+
+  public dispose(): void {
+    this.root.remove();
+  }
+}

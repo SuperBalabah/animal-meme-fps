@@ -19,6 +19,17 @@ npm run preview   # 本地預覽正式建置
 - `ArenaBuilder`：48×48m 陽光雙層屋頂競技場、`InstancedMesh` 合併掩體與遠景天際線、6 個安全重生點
 - `PlayerController` ＋ `TouchControlsUI`：桌面 Pointer Lock（`WASD`/`Shift`/`Space`/`Esc`）與手機多指獨立 `pointerId` 觸控搖桿、支援按住開火同時微調準星（Aim-while-Firing）、防誤觸 CSS 與橫屏友善提示
 
+## Milestone 2 已完成內容
+- `src/data/characters.ts`：5 位角色（咩咩羊、泡澡卡皮巴拉、厭世熊貓、喔啊啊欸欸、日久見仁勳）＋ Phase 2 技能欄位預留
+- `src/data/weapons.ts`：5 把資料驅動黑色幽默武器（小黃鴨火箭筒、釘書機衝鋒槍、大聲公散彈槍、馬桶吸盤狙擊槍、過勞咖啡杯榴彈砲）
+- `CharacterFactory`：遠距高辨識 Q 版公仔、頭頂血條與角色專屬第一人稱雙手／袖口
+- `WeaponFactory`：3 種彈道模板、小黃鴨羽毛爆炸、大聲公音浪、紅色吸盤彈、5 秒冒煙咖啡漬與手機 1.25× 命中輔助
+- `AudioSynth`：純 Web Audio API 搞笑音效合成（零外部音檔依賴，預留外部覆寫接口）
+- `BotManager` ＋ `HudUI`：可調 0/3/4/5 隻 AI 機器人、擊殺播報、命中準星閃爍、馬桶吸盤臉部遮罩 2 秒、咖啡手抖加速、釘書機減速與 3 秒安全點重生
+
+## 線上試玩
+- https://superbalabah.github.io/animal-meme-fps/
+
 ## 專案文件
 - 規格書與企劃書：[docs/Animal_Meme_Fps_Agent_Spec.md](docs/Animal_Meme_Fps_Agent_Spec.md)
 - 實作計畫：[implementation_plan.md](implementation_plan.md)
