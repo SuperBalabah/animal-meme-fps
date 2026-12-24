@@ -21,6 +21,8 @@ export interface WeaponConfig {
   statusEffect: StatusEffectType;
   statusDurationMs?: number;
   sfxType: string;
+  /** Local muzzle tip offset relative to the viewmodel weapon mesh origin. */
+  muzzleLocalOffset: [number, number, number];
   killFeedVerb: string; // 擊殺播報搞笑動詞
   killFeedTail: string; // 擊殺播報結尾
 }
@@ -44,6 +46,7 @@ export const WEAPONS: WeaponConfig[] = [
     gravityScale: 0.35,
     statusEffect: 'none',
     sfxType: 'duck',
+    muzzleLocalOffset: [0, 0.01, -0.7],
     killFeedVerb: '用尖叫小黃鴨把',
     killFeedTail: '炸上天了',
   },
@@ -63,6 +66,7 @@ export const WEAPONS: WeaponConfig[] = [
     statusEffect: 'slow_staple',
     statusDurationMs: 600,
     sfxType: 'stapler',
+    muzzleLocalOffset: [0, 0.015, -0.46],
     killFeedVerb: '把',
     killFeedTail: '釘成了一疊待審文件',
   },
@@ -82,6 +86,7 @@ export const WEAPONS: WeaponConfig[] = [
     selfRecoilKick: 0.055,
     statusEffect: 'none',
     sfxType: 'megaphone',
+    muzzleLocalOffset: [0, 0, -0.63],
     killFeedVerb: '用大聲公把',
     killFeedTail: '吼到懷疑人生',
   },
@@ -103,6 +108,7 @@ export const WEAPONS: WeaponConfig[] = [
     statusEffect: 'plunger_blind',
     statusDurationMs: 2000,
     sfxType: 'plunger',
+    muzzleLocalOffset: [0, 0.01, -0.84],
     killFeedVerb: '精準疏通了',
     killFeedTail: '的天靈蓋',
   },
@@ -125,6 +131,7 @@ export const WEAPONS: WeaponConfig[] = [
     statusEffect: 'coffee_jitter',
     statusDurationMs: 3000,
     sfxType: 'coffee',
+    muzzleLocalOffset: [0, 0, -0.63],
     killFeedVerb: '強迫',
     killFeedTail: '加班喝完最後一杯美式',
   },

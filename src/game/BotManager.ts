@@ -13,6 +13,7 @@ export interface BotEntity {
   weaponIdx: number;
   body: PhysicsBody;
   rig: CharacterRig;
+  gun: THREE.Group;
   glbVisual: LoadedCharacterGLB | null;
   hp: number;
   maxHp: number;
@@ -93,6 +94,7 @@ export class BotManager {
         weaponIdx,
         body,
         rig,
+        gun,
         glbVisual: null,
         hp: 100,
         maxHp: 100,
@@ -115,17 +117,38 @@ export class BotManager {
       };
       this.bots.push(botEntity);
 
-      // Hot-swap to external GLB + Mixamo Idle/Run/Jump animations if present in manifest.json!
+      // Hot-swap to external GLB + Mixamo Idle/Run/Jump animations while preserving 3rd-person weapon!
       if (this.assets) {
-        this.assets.tryInstantiateCharacter(char.id, 1.7).then((glb) => {
-          if (!glb || !this.bots.includes(botEntity)) {
-            glb?.dispose();
-            return;
-          }
-          botEntity.glbVisual = glb;
-          botEntity.rig.bodyPivot.visible = false;
-          botEntity.rig.root.add(glb.root);
-        });
+        this.assets
+          .tryInstantiateCharacter(char.id, 1.7, char.rotationOffsetY ?? 0)
+          .then((glb) => {
+            if (!glb || !this.bots.includes(botEntity)) {
+              glb?.dispose();
+              return;
+            }
+            botEntity.glbVisual = glb;
+            botEntity.rig.bodyPivot.visible = false;
+            botEntity.rig.root.add(glb.root);
+
+            // Reparent bot's weapon onto the GLB right-hand bone or fallback right-side anchor
+            botEntity.gun.parent?.remove(botEntity.gun);
+            if (glb.hasBoneAnchor) {
+              // Counteract bone hierarchy scaling so weapon stays crisp real-world size
+              glb.root.updateMatrixWorld(true);
+              const worldScale = new THREE.Vector3();
+              glb.rightHandAnchor.getWorldScale(worldScale);
+              const inv = worldScale.y > 0.001 ? 0.85 / worldScale.y : 0.85;
+              botEntity.gun.scale.setScalar(inv);
+              botEntity.gun.position.set(0, 0, 0);
+              botEntity.gun.rotation.set(0, Math.PI, 0);
+            } else {
+              botEntity.gun.scale.setScalar(0.85);
+              botEntity.gun.position.set(0, 0, 0);
+              // Weapon model barrels point along -Z; rotate PI so muzzle aims forward (+Z)
+              botEntity.gun.rotation.set(0, Math.PI, 0);
+            }
+            glb.rightHandAnchor.add(botEntity.gun);
+          });
       }
     }
   }
@@ -342,6 +365,11 @@ export class BotManager {
 
   public clear(): void {
     for (const bot of this.bots) {
+      // Return reparented gun back inside rig before disposing if GLB had taken ownership
+      if (bot.gun.parent && bot.gun.parent !== bot.rig.rightArm) {
+        bot.gun.parent.remove(bot.gun);
+        bot.rig.rightArm.add(bot.gun);
+      }
       bot.glbVisual?.dispose();
       this.scene.remove(bot.rig.root);
       bot.rig.dispose();

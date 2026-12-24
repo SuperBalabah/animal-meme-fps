@@ -16,6 +16,8 @@ export interface CharacterConfig {
   handColor: string;
   sleeveColor: string;
   badgeEmoji: string;
+  /** Optional Y rotation offset (rad) for external GLB models that do not face +Z. */
+  rotationOffsetY?: number;
   skill: SkillSlotMeta;
 }
 

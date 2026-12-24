@@ -133,7 +133,10 @@ export class PlayerController {
   public requestDesktopPointerLock(): void {
     if (this.isTouchMode()) return;
     try {
-      this.canvas.requestPointerLock?.();
+      const maybePromise = this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
     } catch {
       // Headless or restricted environments may reject pointer lock silently.
     }
