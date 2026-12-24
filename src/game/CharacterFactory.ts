@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CharacterId, getCharacterById } from '../data/characters';
 import {
   addToonOutline,
-  createFaceDecalTexture,
+  disposeOwnedMaterialTextures,
+  getFaceDecalTexture,
   toyMat,
 } from '../engine/StylizedMaterials';
 
@@ -92,7 +93,7 @@ function createNameplateSprite(label: string, accent: string): {
   };
 }
 
-/** Curved front decal sticker holding each character's crisp cartoon face texture! */
+/** Curved front decal sticker using shared cached cartoon face textures (zero leak!). */
 function addFaceDecal(
   head: THREE.Group,
   charId: CharacterId,
@@ -103,13 +104,12 @@ function addFaceDecal(
   scaleY = 1.0,
   scaleZ = 1.0
 ): void {
-  const tex = createFaceDecalTexture(charId);
+  const tex = getFaceDecalTexture(charId);
   const decalMat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
     depthWrite: false,
   });
-  // phi centered at +PI/2 faces +Z directly in Three.js SphereGeometry (u=0..1 left->right).
   const patchGeo = new THREE.SphereGeometry(
     radius + 0.01,
     18,
@@ -153,23 +153,28 @@ export function buildCharacterRig(
   rightLeg.position.set(0.17, 0.44, 0);
   bodyPivot.add(leftLeg, rightLeg);
 
-  const bodyMat = toyMat(cfg.bodyColor, { roughness: charId === 'leather_ceo' ? 0.36 : 0.62, metalness: charId === 'leather_ceo' ? 0.16 : 0.04 });
+  const bodyMat = toyMat(cfg.bodyColor, {
+    roughness: charId === 'leather_ceo' ? 0.36 : 0.62,
+    metalness: charId === 'leather_ceo' ? 0.16 : 0.04,
+  });
   const handMat = toyMat(cfg.handColor, { roughness: 0.64 });
-  const sleeveMat = toyMat(cfg.sleeveColor, { roughness: charId === 'leather_ceo' ? 0.36 : 0.65, metalness: charId === 'leather_ceo' ? 0.16 : 0.04 });
+  const sleeveMat = toyMat(cfg.sleeveColor, {
+    roughness: charId === 'leather_ceo' ? 0.36 : 0.65,
+    metalness: charId === 'leather_ceo' ? 0.16 : 0.04,
+  });
   const accentMat = toyMat(cfg.accentColor, { roughness: 0.52 });
   const darkMat = toyMat('#21252e', { roughness: 0.58 });
   const shoeSoleMat = toyMat('#f6f3ee', { roughness: 0.72 });
 
-  // Soft chibi vinyl-toy torso (slightly pear-shaped & cozy!)
+  // Soft chibi vinyl-toy torso with uniform normal-extruded cel outline (0.016m)
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.29, 0.32, 10, 18), bodyMat);
   torso.position.set(0, 0.76, 0);
   torso.scale.set(1.04, 1.0, 0.92);
   torso.castShadow = true;
   torso.receiveShadow = true;
-  addToonOutline(torso, 1.045);
+  addToonOutline(torso, 0.016);
   bodyPivot.add(torso);
 
-  // Cute chunky rounded toy sneakers with cream sole rims
   const legMat =
     charId === 'leather_ceo'
       ? toyMat('#252a33', { roughness: 0.58 })
@@ -185,7 +190,7 @@ export function buildCharacterRig(
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.22, 8, 12), legMat);
     leg.position.set(0, -0.2, 0);
     leg.castShadow = true;
-    addToonOutline(leg, 1.055);
+    addToonOutline(leg, 0.013);
     g.add(leg);
 
     const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.1, 8, 12), darkMat);
@@ -193,7 +198,7 @@ export function buildCharacterRig(
     shoe.position.set(0, -0.37, 0.055);
     shoe.scale.set(1.02, 1.0, 0.85);
     shoe.castShadow = true;
-    addToonOutline(shoe, 1.055);
+    addToonOutline(shoe, 0.012);
     g.add(shoe);
 
     const sole = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.04, 0.26), shoeSoleMat);
@@ -207,13 +212,13 @@ export function buildCharacterRig(
     const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.19, 8, 12), sleeveMat);
     sleeve.position.set(0, -0.14, 0);
     sleeve.castShadow = true;
-    addToonOutline(sleeve, 1.055);
+    addToonOutline(sleeve, 0.013);
     g.add(sleeve);
 
     const paw = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), handMat);
     paw.position.set(0, -0.32, 0.02);
     paw.castShadow = true;
-    addToonOutline(paw, 1.055);
+    addToonOutline(paw, 0.012);
     g.add(paw);
   };
   makeArm(leftArm);
@@ -223,10 +228,9 @@ export function buildCharacterRig(
   if (charId === 'sheep') {
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), bodyMat);
     headMesh.castShadow = true;
-    addToonOutline(headMesh, 1.04);
+    addToonOutline(headMesh, 0.017);
     head.add(headMesh);
 
-    // Rich fluffy cloud-wool collar tufts
     const tuftGeo = new THREE.SphereGeometry(0.17, 12, 10);
     const tuftCoords: Array<[number, number, number, number]> = [
       [-0.22, 0.9, 0.14, 1.0], [0.22, 0.9, 0.14, 1.0], [0, 0.88, -0.22, 1.15],
@@ -237,77 +241,71 @@ export function buildCharacterRig(
       tuft.position.set(x, y, z);
       tuft.scale.setScalar(s);
       tuft.castShadow = true;
-      addToonOutline(tuft, 1.05);
+      addToonOutline(tuft, 0.014);
       bodyPivot.add(tuft);
     });
 
-    // Cute fluffy crown puff on head
     [
       [0, 0.29, 0.02, 1.05], [-0.14, 0.25, 0.06, 0.72], [0.14, 0.25, 0.06, 0.72],
     ].forEach(([x, y, z, s]) => {
       const puff = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), bodyMat);
       puff.position.set(x, y, z);
       puff.scale.setScalar(s);
-      addToonOutline(puff, 1.05);
+      addToonOutline(puff, 0.014);
       head.add(puff);
     });
 
-    // Olive tactical bandana with knot
     const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.265, 0.08, 10, 20), accentMat);
     scarf.rotation.x = Math.PI / 2;
     scarf.position.set(0, 1.06, 0);
-    addToonOutline(scarf, 1.06);
+    addToonOutline(scarf, 0.014);
     bodyPivot.add(scarf);
     const knot = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 8), accentMat);
     knot.position.set(0, 0.96, 0.31);
     knot.rotation.x = 0.6;
-    addToonOutline(knot, 1.06);
+    addToonOutline(knot, 0.012);
     bodyPivot.add(knot);
 
-    // Cream spiral sheep horns
     const hornMat = toyMat('#e3c99b', { roughness: 0.56 });
     [-1, 1].forEach((side) => {
       const horn = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.048, 8, 16, Math.PI * 1.3), hornMat);
       horn.position.set(side * 0.27, 0.17, -0.02);
       horn.rotation.y = side * (Math.PI / 2);
       horn.rotation.z = side > 0 ? -0.4 : 0.4;
-      addToonOutline(horn, 1.07);
+      addToonOutline(horn, 0.012);
       head.add(horn);
     });
 
-    // Warm cream face patch + crisp decal hugging exact ellipsoid scale
     const faceBase = new THREE.Mesh(new THREE.SphereGeometry(0.23, 16, 12), toyMat('#f2e2ca', { roughness: 0.66 }));
     faceBase.scale.set(1.06, 0.92, 0.62);
     faceBase.position.set(0, -0.01, 0.195);
     head.add(faceBase);
     addFaceDecal(head, 'sheep', 0.232, 0.195, -0.01, 1.06, 0.92, 0.63);
   } else if (charId === 'capybara') {
-    // Smooth rounded loaf capybara head (no more boxy cube!)
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), bodyMat);
     headMesh.scale.set(1.05, 0.92, 1.15);
     headMesh.castShadow = true;
-    addToonOutline(headMesh, 1.042);
+    addToonOutline(headMesh, 0.017);
     head.add(headMesh);
 
     const snout = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.18, 10, 14), toyMat('#855b38', { roughness: 0.65 }));
     snout.rotation.z = Math.PI / 2;
     snout.position.set(0, -0.06, 0.27);
     snout.scale.set(0.88, 1.0, 0.85);
-    addToonOutline(snout, 1.045);
+    addToonOutline(snout, 0.014);
     head.add(snout);
 
     [-0.22, 0.22].forEach((x) => {
       const ear = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), toyMat('#784f2f', { roughness: 0.68 }));
       ear.position.set(x, 0.22, -0.1);
-      addToonOutline(ear, 1.06);
+      addToonOutline(ear, 0.012);
       head.add(ear);
     });
 
-    // Folded white bath towel with cute blue stripe + TINY YUZU ORANGE ON TOP!
     const towel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.11, 0.26), toyMat('#fbfcfe', { roughness: 0.88 }));
     towel.position.set(0, 0.3, 0.02);
     towel.castShadow = true;
-    addToonOutline(towel, 1.06);
+    addToonOutline(towel, 0.012);
     head.add(towel);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.032, 0.27), toyMat('#7fb3d5', { roughness: 0.72 }));
     stripe.position.set(0, 0.3, 0.02);
@@ -315,7 +313,7 @@ export function buildCharacterRig(
     const yuzu = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), toyMat('#ffb703', { roughness: 0.45 }));
     yuzu.scale.set(1.08, 0.88, 1.08);
     yuzu.position.set(0, 0.43, 0.02);
-    addToonOutline(yuzu, 1.07);
+    addToonOutline(yuzu, 0.012);
     head.add(yuzu);
     const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.08, 6), toyMat('#52b788', { roughness: 0.6 }));
     leaf.position.set(0.05, 0.52, 0.02);
@@ -326,18 +324,17 @@ export function buildCharacterRig(
   } else if (charId === 'panda') {
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.335, 18, 14), bodyMat);
     headMesh.castShadow = true;
-    addToonOutline(headMesh, 1.04);
+    addToonOutline(headMesh, 0.017);
     head.add(headMesh);
 
     [-0.25, 0.25].forEach((x) => {
       const ear = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), darkMat);
       ear.position.set(x, 0.25, -0.02);
       ear.castShadow = true;
-      addToonOutline(ear, 1.06);
+      addToonOutline(ear, 0.014);
       head.add(ear);
     });
 
-    // Dark chest fur harness + mint crossbody tactical pouch!
     const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.22, 16), darkMat);
     chest.position.set(0, 0.92, 0);
     bodyPivot.add(chest);
@@ -347,12 +344,11 @@ export function buildCharacterRig(
     bodyPivot.add(strap);
     const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.16), accentMat);
     pouch.position.set(0.12, 0.59, 0.28);
-    addToonOutline(pouch, 1.07);
+    addToonOutline(pouch, 0.013);
     bodyPivot.add(pouch);
 
     addFaceDecal(head, 'panda', 0.338, 0, 0, 1.0, 1.0, 1.0);
   } else if (charId === 'rb_bangs') {
-    // Retro burgundy stage shirt torso with collar & crisp buttons
     torso.material = sleeveMat;
     const collarL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.13, 0.08), toyMat('#faf0e6', { roughness: 0.7 }));
     collarL.position.set(-0.1, 1.07, 0.24);
@@ -369,34 +365,32 @@ export function buildCharacterRig(
 
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.305, 18, 14), bodyMat);
     headMesh.castShadow = true;
-    addToonOutline(headMesh, 1.04);
+    addToonOutline(headMesh, 0.017);
     head.add(headMesh);
 
     const hairMat = toyMat('#1a1820', { roughness: 0.42, metalness: 0.12 });
     const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.322, 16, 12), hairMat);
     hairBack.position.set(0, 0.06, -0.04);
-    addToonOutline(hairBack, 1.04);
+    addToonOutline(hairBack, 0.016);
     head.add(hairBack);
 
-    // Signature glossy oversized diagonal bangs covering the left eye!
     const bangsMain = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.42, 8, 12), hairMat);
     bangsMain.position.set(0.08, 0.16, 0.22);
     bangsMain.rotation.z = 1.12;
     bangsMain.rotation.y = 0.14;
     bangsMain.castShadow = true;
-    addToonOutline(bangsMain, 1.055);
+    addToonOutline(bangsMain, 0.014);
     head.add(bangsMain);
 
     const bangsSweep = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.46, 8), hairMat);
     bangsSweep.position.set(0.21, 0.03, 0.24);
     bangsSweep.rotation.z = -2.28;
     bangsSweep.rotation.x = 0.28;
-    addToonOutline(bangsSweep, 1.06);
+    addToonOutline(bangsSweep, 0.014);
     head.add(bangsSweep);
 
     addFaceDecal(head, 'rb_bangs', 0.308, 0, 0, 1.0, 1.0, 1.0);
   } else {
-    // leather_ceo: iconic satin-sheen black biker leather jacket + silver hair + glasses + green pin!
     const metalMat = toyMat('#dce2ea', { roughness: 0.22, metalness: 0.88, bump: false });
     const jacketZip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.56, 0.04), metalMat);
     jacketZip.position.set(0, 0.77, 0.275);
@@ -408,28 +402,25 @@ export function buildCharacterRig(
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.068, 8, 18), darkMat);
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 1.06, 0);
-    addToonOutline(collar, 1.05);
+    addToonOutline(collar, 0.014);
     bodyPivot.add(collar);
-    // Tiny iconic green chip lapel pin
     const pin = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.025), accentMat);
     pin.position.set(0.14, 0.88, 0.27);
     bodyPivot.add(pin);
 
     const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.305, 18, 14), handMat);
     headMesh.castShadow = true;
-    addToonOutline(headMesh, 1.04);
+    addToonOutline(headMesh, 0.017);
     head.add(headMesh);
 
-    // Swept silver-gray executive hair
     const silverHair = new THREE.Mesh(
       new THREE.SphereGeometry(0.322, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
       toyMat('#bec5cf', { roughness: 0.48 })
     );
     silverHair.position.set(0, 0.035, -0.02);
-    addToonOutline(silverHair, 1.04);
+    addToonOutline(silverHair, 0.015);
     head.add(silverHair);
 
-    // Crisp modern rectangular glasses with subtle sky sheen
     const frameMat = toyMat('#252a34', { roughness: 0.28, metalness: 0.85, bump: false });
     const lensMat = new THREE.MeshStandardMaterial({
       color: '#d8f0ff',
@@ -453,7 +444,6 @@ export function buildCharacterRig(
     addFaceDecal(head, 'leather_ceo', 0.308, 0, 0, 1.0, 1.0, 1.0);
   }
 
-  // Nameplate + HP bar overhead
   const tag = showHudTag ? createNameplateSprite(displayName ?? cfg.name, cfg.accentColor) : null;
   if (tag) root.add(tag.sprite);
 
@@ -506,8 +496,11 @@ export function buildCharacterRig(
         if (m.geometry) geos.add(m.geometry);
         if (m.material && m.material instanceof THREE.Material) mats.add(m.material);
       });
+      mats.forEach((m) => {
+        disposeOwnedMaterialTextures(m);
+        if (!m.userData?.shared) m.dispose();
+      });
       geos.forEach((g) => g.dispose());
-      mats.forEach((m) => m.dispose());
     },
   };
 }
@@ -531,7 +524,7 @@ export function buildFirstPersonHands(charId: CharacterId): FirstPersonHandsRig 
     const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.34, 14), sleeveMat);
     sleeve.rotation.x = Math.PI / 2;
     sleeve.position.set(0, 0, 0.14);
-    addToonOutline(sleeve, 1.055);
+    addToonOutline(sleeve, 0.008);
     g.add(sleeve);
 
     if (charId === 'leather_ceo') {
@@ -544,17 +537,17 @@ export function buildFirstPersonHands(charId: CharacterId): FirstPersonHandsRig 
     } else if (charId === 'rb_bangs') {
       const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.017, 8, 16), toyMat('#faf0e6'));
       cuff.position.set(0, 0, -0.02);
-      addToonOutline(cuff, 1.06);
+      addToonOutline(cuff, 0.007);
       g.add(cuff);
     } else if (charId === 'sheep') {
       const wool = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), handMat);
       wool.position.set(0, 0.01, 0.0);
-      addToonOutline(wool, 1.055);
+      addToonOutline(wool, 0.008);
       g.add(wool);
     } else if (charId === 'capybara') {
       const band = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.018, 8, 16), toyMat('#ffffff', { roughness: 0.9 }));
       band.position.set(0, 0, -0.01);
-      addToonOutline(band, 1.06);
+      addToonOutline(band, 0.007);
       g.add(band);
     } else if (charId === 'panda') {
       const band = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.014, 8, 16), accentMat);
@@ -562,28 +555,29 @@ export function buildFirstPersonHands(charId: CharacterId): FirstPersonHandsRig 
       g.add(band);
     }
 
-    // Rounded toy mitten palm + distinct cute thumb!
     const palm = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 10), handMat);
     palm.scale.set(1.05, 0.88, 1.18);
     palm.position.set(0, -0.005, -0.06);
-    addToonOutline(palm, 1.06);
+    addToonOutline(palm, 0.008);
     g.add(palm);
 
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.045, 6, 8), handMat);
     thumb.position.set(-sign * 0.062, 0.028, -0.07);
     thumb.rotation.z = sign * 0.55;
-    addToonOutline(thumb, 1.08);
+    addToonOutline(thumb, 0.006);
     g.add(thumb);
 
     return g;
   };
 
   const rightHand = makeSide(true);
-  rightHand.position.set(0.28, -0.25, -0.35);
+  // Positioned snugly below/behind the weapon grip so palms never poke through wide barrels
+  rightHand.position.set(0.31, -0.34, -0.2);
+  rightHand.rotation.x = 0.14;
 
   const leftHand = makeSide(false);
-  leftHand.position.set(-0.22, -0.28, -0.45);
-  leftHand.rotation.y = 0.25;
+  leftHand.position.set(-0.22, -0.3, -0.44);
+  leftHand.rotation.y = 0.28;
 
   root.add(rightHand, leftHand);
   return { root, leftHand, rightHand };
