@@ -1178,3 +1178,140 @@ body,
   background: #fff;
   border-style: dashed;
 }
+
+.slot-mini-btn.kick {
+  background: #fff5f5;
+  border-color: #ffa8a8;
+  color: #c92a2a;
+}
+
+/* --- Structured Color-Coded Kill Feed & Own-Team HUD Indicators --- */
+.kf-rich {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-left: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(16, 20, 34, 0.84);
+  backdrop-filter: blur(6px);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.kf-rich.kf-self {
+  border-color: #ffd43b;
+  box-shadow: 0 0 0 2px rgba(255, 212, 59, 0.35), 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
+.kf-name {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+}
+
+.kf-red { background: #e03131; }
+.kf-blue { background: #1c7ed6; }
+.kf-neutral { background: #495057; }
+
+.kf-mid {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffe066;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.kf-mid small {
+  font-size: 10.5px;
+  opacity: 0.88;
+  color: #fff;
+}
+
+.kill-caption {
+  position: fixed;
+  bottom: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(20, 24, 38, 0.82);
+  color: #ffe066;
+  border: 1.5px solid rgba(255, 212, 59, 0.65);
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: 13.5px;
+  font-weight: 900;
+  pointer-events: none;
+  z-index: 26;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.hp-card.team-red,
+.score-pill.team-red {
+  border-color: #ff6b6b;
+  box-shadow: 0 0 0 2px rgba(255, 92, 77, 0.35);
+}
+
+.hp-card.team-blue,
+.score-pill.team-blue {
+  border-color: #4dabf7;
+  box-shadow: 0 0 0 2px rgba(51, 154, 240, 0.35);
+}
+
+/* --- 10-Second Pre-Match Synchronized Countdown Overlay --- */
+.countdown-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: radial-gradient(circle at center, rgba(16, 22, 42, 0.42), rgba(10, 14, 26, 0.72));
+  color: #fff;
+  z-index: 42;
+  pointer-events: auto;
+}
+
+.countdown-title {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.countdown-number {
+  font-size: clamp(78px, 14vw, 132px);
+  font-weight: 900;
+  line-height: 1;
+  color: #ffd43b;
+  text-shadow: 0 8px 28px rgba(255, 107, 53, 0.55);
+  animation: cdPop 0.9s ease-out infinite;
+}
+
+@keyframes cdPop {
+  from { transform: scale(1.18); }
+  to { transform: scale(0.96); }
+}
+
+.countdown-sub {
+  font-size: 13.5px;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.ready-badge {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #12b886;
+  color: #fff;
+}
+
+.ready-badge.wait {
+  background: #94a3b8;
+}

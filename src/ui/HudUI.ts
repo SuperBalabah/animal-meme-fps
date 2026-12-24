@@ -30,9 +30,33 @@ export interface HudSnapshot {
   visible: boolean;
 }
 
+export interface KillFeedEvent {
+  attackerName: string;
+  attackerTeam: TeamId;
+  victimName: string;
+  victimTeam: TeamId;
+  weaponShort: string;
+  weaponIcon: string;
+  isLocalInvolved: boolean;
+  fall?: boolean;
+}
+
+const WEAPON_ICONS: Record<string, string> = {
+  duck_bazooka: '🦆',
+  stapler_smg: '📎',
+  megaphone_shotgun: '📢',
+  plunger_sniper: '🪠',
+  coffee_launcher: '☕',
+};
+
+export function getWeaponIcon(weaponId: string): string {
+  return WEAPON_ICONS[weaponId] ?? '💥';
+}
+
 export class HudUI {
   private readonly root: HTMLDivElement;
   private readonly crosshair: HTMLDivElement;
+  private readonly hpCard: HTMLDivElement;
   private readonly hpFill: HTMLDivElement;
   private readonly hpText: HTMLSpanElement;
   private readonly scoreBadge: HTMLDivElement;
@@ -45,12 +69,14 @@ export class HudUI {
   private readonly reloadBar: HTMLDivElement;
   private readonly weaponSlots: HTMLButtonElement[] = [];
   private readonly killFeed: HTMLDivElement;
+  private readonly killCaption: HTMLDivElement;
   private readonly statusBar: HTMLDivElement;
   private readonly plungerOverlay: HTMLDivElement;
   private readonly damageFlash: HTMLDivElement;
   private readonly coffeeVignette: HTMLDivElement;
   private readonly respawnOverlay: HTMLDivElement;
   private readonly respawnNumber: HTMLDivElement;
+  private killCaptionTimer = 0;
 
   private hitMarkerTimer = 0;
   private damageFlashTimer = 0;
@@ -97,6 +123,10 @@ export class HudUI {
     this.killFeed = document.createElement('div');
     this.killFeed.className = 'kill-feed';
 
+    // Punchy lower-center meme caption when local player scores a kill
+    this.killCaption = document.createElement('div');
+    this.killCaption.className = 'kill-caption hidden';
+
     // Score & Skill placeholder pill (top-left under badge)
     this.scoreBadge = document.createElement('div');
     this.scoreBadge.className = 'score-pill';
@@ -124,9 +154,10 @@ export class HudUI {
     this.statusBar = document.createElement('div');
     this.statusBar.className = 'status-bar';
 
-    // Bottom-left HP bar
-    const hpWrap = document.createElement('div');
-    hpWrap.className = 'hp-card';
+    // Bottom-left HP bar (with own-team color stripe!)
+    this.hpCard = document.createElement('div');
+    this.hpCard.className = 'hp-card';
+    const hpWrap = this.hpCard;
     const hpTrack = document.createElement('div');
     hpTrack.className = 'hp-track';
     this.hpFill = document.createElement('div');
@@ -184,6 +215,7 @@ export class HudUI {
       this.scoreBadge,
       this.skillBadge,
       this.killFeed,
+      this.killCaption,
       this.statusBar,
       hpWrap,
       ammoWrap,
@@ -202,6 +234,37 @@ export class HudUI {
   public triggerDamageFlash(): void {
     this.damageFlashTimer = 0.24;
     this.damageFlash.classList.add('visible');
+  }
+
+  /** Structured Valorant/Overwatch-style color-coded kill feed chip! */
+  public pushKillEvent(ev: KillFeedEvent): void {
+    const item = document.createElement('div');
+    item.className = `kill-item kf-rich${ev.isLocalInvolved ? ' kf-self' : ''}`;
+    const vCls = ev.victimTeam === 'red' ? 'kf-red' : ev.victimTeam === 'blue' ? 'kf-blue' : 'kf-neutral';
+    if (ev.fall) {
+      item.innerHTML = `<span class="kf-name ${vCls}">${ev.victimName}</span><span class="kf-mid">🪂 墜樓</span>`;
+    } else {
+      const aCls = ev.attackerTeam === 'red' ? 'kf-red' : ev.attackerTeam === 'blue' ? 'kf-blue' : 'kf-neutral';
+      item.innerHTML = `
+        <span class="kf-name ${aCls}">${ev.attackerName}</span>
+        <span class="kf-mid">${ev.weaponIcon} <small>${ev.weaponShort}</small></span>
+        <span class="kf-name ${vCls}">${ev.victimName}</span>
+      `;
+    }
+    this.killFeed.prepend(item);
+    while (this.killFeed.children.length > 4) {
+      this.killFeed.lastChild?.remove();
+    }
+    window.setTimeout(() => {
+      item.classList.add('fade');
+      window.setTimeout(() => item.remove(), 350);
+    }, 5200);
+  }
+
+  public showKillCaption(text: string): void {
+    this.killCaption.textContent = text;
+    this.killCaption.classList.remove('hidden');
+    this.killCaptionTimer = 2.4;
   }
 
   public pushKillFeed(text: string): void {
@@ -235,6 +298,26 @@ export class HudUI {
         this.damageFlash.classList.remove('visible');
       }
     }
+    if (this.killCaptionTimer > 0) {
+      this.killCaptionTimer -= dt;
+      if (this.killCaptionTimer <= 0) {
+        this.killCaption.classList.add('hidden');
+      }
+    }
+
+    this.hpCard.classList.toggle('team-red', snap.gameMode === 'team' && snap.localTeam === 'red');
+    this.hpCard.classList.toggle('team-blue', snap.gameMode === 'team' && snap.localTeam === 'blue');
+    this.scoreBadge.classList.toggle('team-red', snap.gameMode === 'team' && snap.localTeam === 'red');
+    this.scoreBadge.classList.toggle('team-blue', snap.gameMode === 'team' && snap.localTeam === 'blue');
+
+    const teamPrefix =
+      snap.gameMode === 'team'
+        ? snap.localTeam === 'red'
+          ? '🔴 紅隊｜'
+          : snap.localTeam === 'blue'
+          ? '🔵 藍隊｜'
+          : ''
+        : '';
 
     const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
     this.hpFill.style.width = `${hpPct}%`;
@@ -242,7 +325,7 @@ export class HudUI {
       hpPct > 50 ? 'linear-gradient(90deg,#2ec4b6,#5eead4)' : hpPct > 25 ? '#ffd43b' : '#ff5a5f';
     this.hpText.textContent = `${Math.ceil(snap.hp)} HP`;
 
-    this.scoreBadge.textContent = `${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
+    this.scoreBadge.textContent = `${teamPrefix}${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
     const clock = formatMatchClock(snap.timeLeftSec);
     if (snap.gameMode === 'team') {
       this.timerPill.innerHTML = `<span class="t-red">紅 ${snap.redScore}</span> <span class="t-sep">|</span> ${clock} <span class="t-sep">|</span> <span class="t-blue">${snap.blueScore} 藍</span>`;

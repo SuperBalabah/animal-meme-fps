@@ -12,7 +12,8 @@ export interface ScoreEntry {
   deaths: number;
 }
 
-export const MATCH_DURATION_SEC = 180; // 3-minute party match!
+export const MATCH_DURATION_SEC = 180; // 3-minute party match
+export const COUNTDOWN_DURATION_SEC = 10; // 10-second synchronized pre-match countdown
 
 export function formatMatchClock(seconds: number): string {
   const clamped = Math.max(0, Math.ceil(seconds));
@@ -24,7 +25,9 @@ export function formatMatchClock(seconds: number): string {
 export class MatchManager {
   public phase: MatchPhase = 'lobby';
   public timeLeft = MATCH_DURATION_SEC;
+  public countdownLeft = COUNTDOWN_DURATION_SEC;
   private readonly scores = new Map<string, ScoreEntry>();
+  private readonly seenKillEvents = new Set<string>();
 
   public ensureEntry(
     id: string,
@@ -50,22 +53,61 @@ export class MatchManager {
     this.scores.delete(id);
   }
 
-  public recordKill(attackerId: string | null, victimId: string): void {
+  public markKillEventSeen(eventId: string): boolean {
+    if (!eventId) return true;
+    if (this.seenKillEvents.has(eventId)) return false;
+    this.seenKillEvents.add(eventId);
+    if (this.seenKillEvents.size > 200) {
+      const first = this.seenKillEvents.values().next().value;
+      if (first) this.seenKillEvents.delete(first);
+    }
+    return true;
+  }
+
+  public recordKill(attackerId: string | null, victimId: string, eventId?: string): boolean {
+    if (eventId && !this.markKillEventSeen(eventId)) return false;
     if (attackerId && attackerId !== victimId) {
       const attacker = this.scores.get(attackerId);
       if (attacker) attacker.kills += 1;
     }
     const victim = this.scores.get(victimId);
     if (victim) victim.deaths += 1;
+    return true;
+  }
+
+  public startCountdown(): void {
+    this.phase = 'countdown';
+    this.countdownLeft = COUNTDOWN_DURATION_SEC;
+    this.timeLeft = MATCH_DURATION_SEC;
+    this.seenKillEvents.clear();
+    this.scores.forEach((s) => {
+      s.kills = 0;
+      s.deaths = 0;
+    });
+  }
+
+  public cancelCountdown(): void {
+    if (this.phase === 'countdown') {
+      this.phase = 'lobby';
+      this.countdownLeft = COUNTDOWN_DURATION_SEC;
+    }
   }
 
   public startRound(): void {
     this.phase = 'playing';
     this.timeLeft = MATCH_DURATION_SEC;
+    this.countdownLeft = 0;
+    this.seenKillEvents.clear();
     this.scores.forEach((s) => {
       s.kills = 0;
       s.deaths = 0;
     });
+  }
+
+  public returnToLobby(): void {
+    this.phase = 'lobby';
+    this.countdownLeft = COUNTDOWN_DURATION_SEC;
+    this.timeLeft = MATCH_DURATION_SEC;
   }
 
   public clearBots(): void {
@@ -74,7 +116,18 @@ export class MatchManager {
     }
   }
 
-  /** Advances round timer (called by Host or solo mode). Returns true when round ends. */
+  /** Advances 10-second start countdown. Returns true when countdown hits 0. */
+  public tickCountdown(dt: number): boolean {
+    if (this.phase !== 'countdown') return false;
+    this.countdownLeft = Math.max(0, this.countdownLeft - dt);
+    if (this.countdownLeft <= 0) {
+      this.phase = 'playing';
+      return true;
+    }
+    return false;
+  }
+
+  /** Advances round timer. Returns true when round ends. */
   public tick(dt: number): boolean {
     if (this.phase !== 'playing') return false;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
