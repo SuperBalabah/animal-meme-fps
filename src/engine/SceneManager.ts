@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 export interface SceneStats {
   drawCalls: number;
@@ -15,6 +16,9 @@ export class SceneManager {
   public readonly isMobileDevice: boolean;
   private readonly resizeObserver: ResizeObserver;
   private readonly handleResizeBound: () => void;
+  private readonly pmremGenerator: THREE.PMREMGenerator;
+  private readonly envRT: THREE.WebGLRenderTarget;
+  private readonly cloudGroup: THREE.Group;
 
   constructor(canvas: HTMLCanvasElement) {
     this.isMobileDevice =
@@ -23,12 +27,12 @@ export class SceneManager {
       navigator.maxTouchPoints > 0;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#86c8ff');
-    this.scene.fog = new THREE.Fog('#c6e8ff', 42, 130);
+    this.scene.background = new THREE.Color('#80c7ff');
+    this.scene.fog = new THREE.Fog('#dff0ff', 44, 138);
 
     const width = Math.max(window.innerWidth, 1);
     const height = Math.max(window.innerHeight, 1);
-    this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 220);
+    this.camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 230);
     this.camera.rotation.order = 'YXZ';
 
     this.renderer = new THREE.WebGLRenderer({
@@ -38,15 +42,22 @@ export class SceneManager {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Procedural PMREM studio/sky environment map -> rich vinyl, leather & chrome highlights
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.55;
 
     this.applyPixelRatio();
     this.renderer.setSize(width, height, false);
 
     this.setupLights();
     this.setupSkyDome();
+    this.cloudGroup = this.setupStylizedClouds();
 
     this.handleResizeBound = () => this.resize();
     window.addEventListener('resize', this.handleResizeBound);
@@ -63,38 +74,47 @@ export class SceneManager {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xe4f4ff, 0xe8cfb4, 1.08);
+    // Cool sky top bounce + warm apricot rooftop floor bounce
+    const hemi = new THREE.HemisphereLight(0xcfeaff, 0xf2cca4, 0.92);
     hemi.position.set(0, 40, 0);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff5de, 1.65);
-    sun.position.set(24, 38, 18);
+    // Warm golden-afternoon key sun with silky soft shadows
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.85);
+    sun.position.set(26, 36, 18);
     sun.castShadow = true;
 
     const shadowSize = this.isMobileDevice ? 512 : 1024;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.near = 5;
     sun.shadow.camera.far = 110;
-    const extent = 30;
+    const extent = 29;
     sun.shadow.camera.left = -extent;
     sun.shadow.camera.right = extent;
     sun.shadow.camera.top = extent;
     sun.shadow.camera.bottom = -extent;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.03;
-
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2.8;
     this.scene.add(sun);
+
+    // Cool sky back rim light so cartoon silhouettes pop dramatically off the rooftop
+    const rim = new THREE.DirectionalLight(0x9bc8ff, 0.62);
+    rim.position.set(-24, 18, -22);
+    this.scene.add(rim);
   }
 
   private setupSkyDome(): void {
-    const geo = new THREE.SphereGeometry(140, 20, 12);
+    const geo = new THREE.SphereGeometry(148, 24, 14);
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        topColor: { value: new THREE.Color('#4aa3f5') },
-        horizonColor: { value: new THREE.Color('#d8f0ff') },
-        bottomColor: { value: new THREE.Color('#f7e8d6') },
+        topColor: { value: new THREE.Color('#2f8be6') },
+        midColor: { value: new THREE.Color('#83c8ff') },
+        horizonColor: { value: new THREE.Color('#fff2df') },
+        bottomColor: { value: new THREE.Color('#f7dcc2') },
+        sunDir: { value: new THREE.Vector3(26, 36, 18).normalize() },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -106,14 +126,24 @@ export class SceneManager {
       `,
       fragmentShader: `
         uniform vec3 topColor;
+        uniform vec3 midColor;
         uniform vec3 horizonColor;
         uniform vec3 bottomColor;
+        uniform vec3 sunDir;
         varying vec3 vWorldPos;
         void main() {
-          float h = normalize(vWorldPos).y;
-          vec3 col = h >= 0.0
-            ? mix(horizonColor, topColor, pow(h, 0.55))
-            : mix(horizonColor, bottomColor, pow(-h, 0.6));
+          vec3 d = normalize(vWorldPos);
+          float h = d.y;
+          vec3 col;
+          if (h >= 0.0) {
+            col = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
+            col = mix(col, topColor, smoothstep(0.24, 0.85, h));
+          } else {
+            col = mix(horizonColor, bottomColor, pow(-h, 0.55));
+          }
+          float sunDot = max(dot(d, sunDir), 0.0);
+          col += vec3(1.0, 0.94, 0.78) * pow(sunDot, 16.0) * 0.28;
+          col += vec3(1.0, 0.98, 0.90) * smoothstep(0.996, 0.9985, sunDot) * 0.85;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -122,6 +152,51 @@ export class SceneManager {
     dome.name = 'SkyDome';
     dome.frustumCulled = false;
     this.scene.add(dome);
+  }
+
+  private setupStylizedClouds(): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'Clouds';
+    const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+    const puffMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.95,
+      metalness: 0,
+      emissive: '#fff6ea',
+      emissiveIntensity: 0.22,
+    });
+
+    const clusters = 10;
+    const mesh = new THREE.InstancedMesh(puffGeo, puffMat, clusters * 4);
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+
+    for (let i = 0; i < clusters; i++) {
+      const ang = (i / clusters) * Math.PI * 2 + 0.2;
+      const dist = 58 + (i % 3) * 18;
+      const cx = Math.cos(ang) * dist;
+      const cy = 22 + (i % 4) * 5;
+      const cz = Math.sin(ang) * dist;
+      const baseScale = 3.6 + (i % 3) * 1.4;
+
+      const offsets = [
+        [0, 0, 0, 1.15, 0.65, 0.95],
+        [-1.1, -0.15, 0.1, 0.82, 0.56, 0.78],
+        [1.15, -0.12, -0.1, 0.88, 0.58, 0.8],
+        [0.25, 0.42, 0.05, 0.72, 0.52, 0.7],
+      ];
+      for (const [ox, oy, oz, sx, sy, sz] of offsets) {
+        dummy.position.set(cx + ox * baseScale, cy + oy * baseScale, cz + oz * baseScale);
+        dummy.rotation.set(0, ang, 0);
+        dummy.scale.set(sx * baseScale, sy * baseScale, sz * baseScale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx++, dummy.matrix);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    group.add(mesh);
+    this.scene.add(group);
+    return group;
   }
 
   public resize(): void {
@@ -134,6 +209,7 @@ export class SceneManager {
   }
 
   public render(): void {
+    this.cloudGroup.rotation.y += 0.00018;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -180,6 +256,8 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('orientationchange', this.handleResizeBound);
     this.resizeObserver.disconnect();
+    this.envRT.dispose();
+    this.pmremGenerator.dispose();
     this.disposeObjectTree(this.scene);
     this.renderer.dispose();
   }

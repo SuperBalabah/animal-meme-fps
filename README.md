@@ -30,6 +30,16 @@ npm run preview   # 本地預覽正式建置
 ## 線上試玩
 - https://superbalabah.github.io/animal-meme-fps/
 
+## 外部 GLB 美術熱插拔（Hy3D / Tripo / Meshy＋Blender＋Mixamo）
+專案已內建 `AssetManager`（支援 `DRACOLoader`、`MeshoptDecoder` 與 `Idle / Run / Jump` 動畫自動切換）：
+1. 用 **Hy3D 3.6／Tripo／Meshy** 生成角色靜態模型並匯出 `.glb`。
+2. 在 **Blender** 確認法線朝外、正規化身高至 `1.7m`、軸心置於腳底正中央；需要動作可套 **Mixamo**（命名含 `Idle`、`Run`、`Jump`），開啟 **Draco 或 Meshopt 壓縮** 匯出。
+3. 將檔案放進 `public/assets/models/`（命名對應角色 ID：`sheep.glb`、`capybara.glb`、`panda.glb`、`rb_bangs.glb`、`leather_ceo.glb`）。
+4. 編輯 `public/assets/models/manifest.json`，把已放入的 ID 加進 `"available"` 陣列（避免缺檔時瀏覽器出現 404 錯誤），push 後網站即自動熱插拔升級！
+   ```json
+   { "available": ["sheep", "capybara"] }
+   ```
+
 ## 專案文件
 - 規格書與企劃書：[docs/Animal_Meme_Fps_Agent_Spec.md](docs/Animal_Meme_Fps_Agent_Spec.md)
 - 實作計畫：[implementation_plan.md](implementation_plan.md)

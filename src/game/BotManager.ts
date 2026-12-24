@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CHARACTERS, CharacterId } from '../data/characters';
 import { StatusEffectType, WEAPONS } from '../data/weapons';
+import { AssetManager, LoadedCharacterGLB } from '../engine/AssetManager';
 import { createPlayerBody, PhysicsBody, PhysicsWorld } from '../engine/Physics';
 import { buildCharacterRig, CharacterRig } from './CharacterFactory';
 import { buildWeaponViewModel, CombatTarget, WeaponSystem } from './WeaponFactory';
@@ -12,6 +13,7 @@ export interface BotEntity {
   weaponIdx: number;
   body: PhysicsBody;
   rig: CharacterRig;
+  glbVisual: LoadedCharacterGLB | null;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -50,15 +52,18 @@ export class BotManager {
   private readonly scene: THREE.Scene;
   private readonly physics: PhysicsWorld;
   private readonly pickFarthestSpawn: (enemies: THREE.Vector3[]) => THREE.Vector3;
+  private readonly assets: AssetManager | null;
 
   constructor(
     scene: THREE.Scene,
     physics: PhysicsWorld,
-    pickFarthestSpawn: (enemies: THREE.Vector3[]) => THREE.Vector3
+    pickFarthestSpawn: (enemies: THREE.Vector3[]) => THREE.Vector3,
+    assets?: AssetManager
   ) {
     this.scene = scene;
     this.physics = physics;
     this.pickFarthestSpawn = pickFarthestSpawn;
+    this.assets = assets ?? null;
   }
 
   public spawnBots(count: number, excludeCharId: CharacterId, spawnPoints: THREE.Vector3[]): void {
@@ -81,13 +86,14 @@ export class BotManager {
       rig.rightArm.add(gun);
 
       this.scene.add(rig.root);
-      this.bots.push({
+      const botEntity: BotEntity = {
         id: `bot_${i}`,
         name: char.name,
         charId: char.id,
         weaponIdx,
         body,
         rig,
+        glbVisual: null,
         hp: 100,
         maxHp: 100,
         alive: true,
@@ -106,7 +112,21 @@ export class BotManager {
         lastAttackerId: '',
         lastAttackerName: '',
         yaw: 0,
-      });
+      };
+      this.bots.push(botEntity);
+
+      // Hot-swap to external GLB + Mixamo Idle/Run/Jump animations if present in manifest.json!
+      if (this.assets) {
+        this.assets.tryInstantiateCharacter(char.id, 1.7).then((glb) => {
+          if (!glb || !this.bots.includes(botEntity)) {
+            glb?.dispose();
+            return;
+          }
+          botEntity.glbVisual = glb;
+          botEntity.rig.bodyPivot.visible = false;
+          botEntity.rig.root.add(glb.root);
+        });
+      }
     }
   }
 
@@ -147,6 +167,7 @@ export class BotManager {
     bot.lastAttackerName = attackerName;
     bot.rig.updateHealthBar(bot.hp, bot.maxHp);
     bot.rig.setFlash(true);
+    bot.glbVisual?.setFlash(true);
 
     if (bot.hp <= 0) {
       bot.alive = false;
@@ -181,6 +202,7 @@ export class BotManager {
           bot.jitterTimer = 0;
           bot.flashTimer = 0;
           bot.rig.setFlash(false);
+          bot.glbVisual?.setFlash(false);
           bot.rig.updateHealthBar(bot.hp, bot.maxHp);
           bot.rig.root.visible = true;
           bot.rig.root.position.copy(sp);
@@ -191,7 +213,10 @@ export class BotManager {
 
       if (bot.flashTimer > 0) {
         bot.flashTimer -= dt;
-        if (bot.flashTimer <= 0) bot.rig.setFlash(false);
+        if (bot.flashTimer <= 0) {
+          bot.rig.setFlash(false);
+          bot.glbVisual?.setFlash(false);
+        }
       }
       if (bot.slowTimer > 0) bot.slowTimer = Math.max(0, bot.slowTimer - dt);
       if (bot.jitterTimer > 0) bot.jitterTimer = Math.max(0, bot.jitterTimer - dt);
@@ -275,7 +300,12 @@ export class BotManager {
       // Character models face +Z in local space
       bot.rig.root.rotation.y = bot.yaw;
       const hSpeed = Math.hypot(bot.body.vel.x, bot.body.vel.z);
-      bot.rig.animate(dt, hSpeed, bot.phaseSeed);
+      if (bot.glbVisual) {
+        bot.glbVisual.playClip(!bot.body.grounded ? 'jump' : hSpeed > 0.8 ? 'run' : 'idle');
+        bot.glbVisual.update(dt);
+      } else {
+        bot.rig.animate(dt, hSpeed, bot.phaseSeed);
+      }
 
       // Periodic AI firing when within line-of-sight range
       if (focus && focusDist < 26) {
@@ -312,6 +342,7 @@ export class BotManager {
 
   public clear(): void {
     for (const bot of this.bots) {
+      bot.glbVisual?.dispose();
       this.scene.remove(bot.rig.root);
       bot.rig.dispose();
     }
