@@ -1,6 +1,7 @@
 import './style.css';
 import { CHARACTERS, CharacterId, getCharacterById } from './data/characters';
 import { formatKillFeed } from './data/weapons';
+import { AssetManager } from './engine/AssetManager';
 import { AudioSynth } from './engine/AudioSynth';
 import { createPlayerBody, PhysicsBody } from './engine/Physics';
 import { SceneManager } from './engine/SceneManager';
@@ -47,9 +48,10 @@ function createApp(): void {
   sceneManager.scene.add(arena.group);
 
   const audio = new AudioSynth();
+  const assets = new AssetManager();
   const playerBody: PhysicsBody = createPlayerBody(arena.spawnPoints[0]);
   const touchUI = new TouchControlsUI(uiRoot);
-  const bots = new BotManager(sceneManager.scene, arena.physics, arena.pickFarthestSpawn);
+  const bots = new BotManager(sceneManager.scene, arena.physics, arena.pickFarthestSpawn, assets);
 
   let phase: GamePhase = 'title';
   let selectedCharId: CharacterId = 'sheep';
@@ -76,7 +78,7 @@ function createApp(): void {
   hudTop.className = 'hud-top';
   const badge = document.createElement('div');
   badge.className = 'badge-pill';
-  badge.textContent = '屋頂大亂鬥｜Milestone 2';
+  badge.textContent = '屋頂大亂鬥｜卡通質感升級版';
 
   const hudActions = document.createElement('div');
   hudActions.className = 'hud-actions';
@@ -662,6 +664,7 @@ function createApp(): void {
     weaponSystem.dispose();
     hud.dispose();
     audio.dispose();
+    assets.dispose();
     controller.dispose();
     touchUI.dispose();
     sceneManager.dispose();

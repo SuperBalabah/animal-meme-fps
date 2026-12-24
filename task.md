@@ -16,6 +16,12 @@
   - [x] 實作 `CharacterFactory`（5 位公仔＋頭頂血條＋第一人稱專屬雙手）與 `WeaponFactory`（5 把武器＋彈道＋咖啡漬＋羽毛爆炸）
   - [x] 實作 `AudioSynth` 與 3 種異常狀態 HUD 特效（釘書機減速、馬桶吸盤 2s 遮罩、咖啡抖動加速）
   - [x] 實作 `BotManager`（可調 0/3/4/5 隻 AI、巡邏／射擊／擊退／3s 重生）
+- [x] **視覺質感大升級（Cartoon Vinyl-Toy & Rooftop Diorama）**
+  - [x] `RoomEnvironment` PMREM 環境光反射、暖陽＋冷藍背光＋飄動雲朵天空盒
+  - [x] `StylizedMaterials` 程序化高質感貼圖（磨石子地磚、木板、X 型木箱、警戒條護欄、冷氣扇網、販賣機、城市窗格、256×256 角色表情貼花）
+  - [x] 屋頂造景：木製涼亭遮陽棚、慶典彩旗、經典水塔、屋頂門房、盆栽灌木
+  - [x] 5 位公仔角色與 5 把武器加上卡通描邊（Inverted-Hull Toon Outline）與圓潤比例
+  - [x] 預先實裝 `AssetManager`（GLB 熱插拔、Draco/Meshopt、Mixamo Idle/Run/Jump）
 - [ ] **Milestone 3：Trystero 多人連線與對戰循環**
   - [ ] 實作 `NetworkManager`（P2P、20Hz 插值、Host 接管）
   - [ ] 實作 `MatchManager`、`LobbyUI`、`HudUI`
