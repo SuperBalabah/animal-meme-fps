@@ -81,6 +81,21 @@ export class HudUI {
   private hitMarkerTimer = 0;
   private damageFlashTimer = 0;
   private lastWeaponIdx = -1;
+  private lastTeamRed = false;
+  private lastTeamBlue = false;
+  private lastHpWidth = '';
+  private lastHpBg = '';
+  private lastHpText = '';
+  private lastScoreText = '';
+  private lastTimerHtml = '';
+  private lastTimerUrgent = false;
+  private lastScoreboardHtml = '';
+  private lastSkillText = '';
+  private lastWeaponName = '';
+  private lastAmmoText = '';
+  private lastReloadWidth = '';
+  private lastStatusHtml = '';
+  private lastRespawnText = '';
 
   constructor(parent: HTMLElement, onWeaponSelect: (idx: number) => void) {
     this.root = document.createElement('div');
@@ -305,10 +320,16 @@ export class HudUI {
       }
     }
 
-    this.hpCard.classList.toggle('team-red', snap.gameMode === 'team' && snap.localTeam === 'red');
-    this.hpCard.classList.toggle('team-blue', snap.gameMode === 'team' && snap.localTeam === 'blue');
-    this.scoreBadge.classList.toggle('team-red', snap.gameMode === 'team' && snap.localTeam === 'red');
-    this.scoreBadge.classList.toggle('team-blue', snap.gameMode === 'team' && snap.localTeam === 'blue');
+    const isRed = snap.gameMode === 'team' && snap.localTeam === 'red';
+    const isBlue = snap.gameMode === 'team' && snap.localTeam === 'blue';
+    if (isRed !== this.lastTeamRed || isBlue !== this.lastTeamBlue) {
+      this.lastTeamRed = isRed;
+      this.lastTeamBlue = isBlue;
+      this.hpCard.classList.toggle('team-red', isRed);
+      this.hpCard.classList.toggle('team-blue', isBlue);
+      this.scoreBadge.classList.toggle('team-red', isRed);
+      this.scoreBadge.classList.toggle('team-blue', isBlue);
+    }
 
     const teamPrefix =
       snap.gameMode === 'team'
@@ -319,20 +340,46 @@ export class HudUI {
           : ''
         : '';
 
-    const hpPct = Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100));
-    this.hpFill.style.width = `${hpPct}%`;
-    this.hpFill.style.background =
-      hpPct > 50 ? 'linear-gradient(90deg,#2ec4b6,#5eead4)' : hpPct > 25 ? '#ffd43b' : '#ff5a5f';
-    this.hpText.textContent = `${Math.ceil(snap.hp)} HP`;
-
-    this.scoreBadge.textContent = `${teamPrefix}${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
-    const clock = formatMatchClock(snap.timeLeftSec);
-    if (snap.gameMode === 'team') {
-      this.timerPill.innerHTML = `<span class="t-red">紅 ${snap.redScore}</span> <span class="t-sep">|</span> ${clock} <span class="t-sep">|</span> <span class="t-blue">${snap.blueScore} 藍</span>`;
-    } else {
-      this.timerPill.textContent = snap.roomLabel ? `${clock} · ${snap.roomLabel}` : clock;
+    const hpPct = Math.round(Math.max(0, Math.min(100, (snap.hp / Math.max(1, snap.maxHp)) * 100)));
+    const hpWidth = `${hpPct}%`;
+    if (hpWidth !== this.lastHpWidth) {
+      this.lastHpWidth = hpWidth;
+      this.hpFill.style.width = hpWidth;
     }
-    this.timerPill.classList.toggle('urgent', snap.timeLeftSec <= 30);
+    const hpBg =
+      hpPct > 50 ? 'linear-gradient(90deg,#2ec4b6,#5eead4)' : hpPct > 25 ? '#ffd43b' : '#ff5a5f';
+    if (hpBg !== this.lastHpBg) {
+      this.lastHpBg = hpBg;
+      this.hpFill.style.background = hpBg;
+    }
+    const hpText = `${Math.ceil(snap.hp)} HP`;
+    if (hpText !== this.lastHpText) {
+      this.lastHpText = hpText;
+      this.hpText.textContent = hpText;
+    }
+
+    const scoreText = `${teamPrefix}${snap.character.badgeEmoji} ${snap.character.name} · 擊殺 ${snap.kills} · 陣亡 ${snap.deaths}`;
+    if (scoreText !== this.lastScoreText) {
+      this.lastScoreText = scoreText;
+      this.scoreBadge.textContent = scoreText;
+    }
+    const clock = formatMatchClock(snap.timeLeftSec);
+    const timerHtml =
+      snap.gameMode === 'team'
+        ? `<span class="t-red">紅 ${snap.redScore}</span> <span class="t-sep">|</span> ${clock} <span class="t-sep">|</span> <span class="t-blue">${snap.blueScore} 藍</span>`
+        : snap.roomLabel
+        ? `${clock} · ${snap.roomLabel}`
+        : clock;
+    if (timerHtml !== this.lastTimerHtml) {
+      this.lastTimerHtml = timerHtml;
+      if (snap.gameMode === 'team') this.timerPill.innerHTML = timerHtml;
+      else this.timerPill.textContent = timerHtml;
+    }
+    const isUrgent = snap.timeLeftSec <= 30;
+    if (isUrgent !== this.lastTimerUrgent) {
+      this.lastTimerUrgent = isUrgent;
+      this.timerPill.classList.toggle('urgent', isUrgent);
+    }
 
     this.scoreboardOverlay.classList.toggle('hidden', !snap.showScoreboard);
     if (snap.showScoreboard) {
@@ -348,25 +395,39 @@ export class HudUI {
             </div>`;
           })
           .join('');
-      if (snap.gameMode === 'team') {
-        const reds = snap.leaderboard.filter((e) => e.team === 'red');
-        const blues = snap.leaderboard.filter((e) => e.team === 'blue');
-        this.scoreboardBody.innerHTML = `
-          <div class="sb-team-head red">紅隊（${snap.redScore} 殺）</div>${renderRows(reds)}
-          <div class="sb-team-head blue">藍隊（${snap.blueScore} 殺）</div>${renderRows(blues)}
-        `;
-      } else {
-        this.scoreboardBody.innerHTML = renderRows(snap.leaderboard);
+      const sbHtml =
+        snap.gameMode === 'team'
+          ? `
+          <div class="sb-team-head red">紅隊（${snap.redScore} 殺）</div>${renderRows(snap.leaderboard.filter((e) => e.team === 'red'))}
+          <div class="sb-team-head blue">藍隊（${snap.blueScore} 殺）</div>${renderRows(snap.leaderboard.filter((e) => e.team === 'blue'))}
+        `
+          : renderRows(snap.leaderboard);
+      if (sbHtml !== this.lastScoreboardHtml) {
+        this.lastScoreboardHtml = sbHtml;
+        this.scoreboardBody.innerHTML = sbHtml;
       }
     }
-    this.skillBadge.textContent = `技能預留：${snap.character.skill.name}（${snap.character.skill.cooldownSec}s）`;
+    const skillText = `技能預留：${snap.character.skill.name}（${snap.character.skill.cooldownSec}s）`;
+    if (skillText !== this.lastSkillText) {
+      this.lastSkillText = skillText;
+      this.skillBadge.textContent = skillText;
+    }
 
     const w = WEAPONS[snap.weaponIdx];
-    this.weaponName.textContent = w.name;
-    this.ammoText.textContent = snap.isReloading
-      ? '換彈中…'
-      : `${snap.ammo} / ${w.magSize}`;
-    this.reloadBar.style.width = snap.isReloading ? `${Math.round(snap.reloadProgress * 100)}%` : '0%';
+    if (w.name !== this.lastWeaponName) {
+      this.lastWeaponName = w.name;
+      this.weaponName.textContent = w.name;
+    }
+    const ammoText = snap.isReloading ? '換彈中…' : `${snap.ammo} / ${w.magSize}`;
+    if (ammoText !== this.lastAmmoText) {
+      this.lastAmmoText = ammoText;
+      this.ammoText.textContent = ammoText;
+    }
+    const reloadWidth = snap.isReloading ? `${Math.round(snap.reloadProgress * 100)}%` : '0%';
+    if (reloadWidth !== this.lastReloadWidth) {
+      this.lastReloadWidth = reloadWidth;
+      this.reloadBar.style.width = reloadWidth;
+    }
 
     if (this.lastWeaponIdx !== snap.weaponIdx) {
       this.lastWeaponIdx = snap.weaponIdx;
@@ -380,13 +441,21 @@ export class HudUI {
     if (snap.slowActive) statuses.push('📎 被釘住了 -35%');
     if (snap.jitterActive) statuses.push('☕ 咖啡因過量 +25%');
     if (snap.plungerActive) statuses.push('🪠 視線受阻');
-    this.statusBar.innerHTML = statuses.map((s) => `<span class="status-chip">${s}</span>`).join('');
+    const statusHtml = statuses.map((s) => `<span class="status-chip">${s}</span>`).join('');
+    if (statusHtml !== this.lastStatusHtml) {
+      this.lastStatusHtml = statusHtml;
+      this.statusBar.innerHTML = statusHtml;
+    }
 
     // Respawn overlay
     const dead = snap.respawnSec > 0;
     this.respawnOverlay.classList.toggle('hidden', !dead);
     if (dead) {
-      this.respawnNumber.textContent = String(Math.ceil(snap.respawnSec));
+      const respawnText = String(Math.ceil(snap.respawnSec));
+      if (respawnText !== this.lastRespawnText) {
+        this.lastRespawnText = respawnText;
+        this.respawnNumber.textContent = respawnText;
+      }
     }
   }
 
