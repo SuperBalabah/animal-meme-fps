@@ -127,6 +127,8 @@ function createApp(): void {
   let orbitAngle = 0;
   let hostSyncTimer = 0;
   let lastCountdownBeep = -1;
+  let lastLobbySig = '';
+  let lastActionSig = '';
 
   const getLocalId = (): string => net.selfPeerId || LOCAL_FALLBACK_ID;
   const isAuthoritativeHost = (): boolean => !net.isOnline() || net.isHost;
@@ -162,8 +164,17 @@ function createApp(): void {
   const exportSlotsSync = (): SlotSync[] =>
     slots.map((s) => ({ i: s.index, t: s.team, k: s.kind, o: s.ownerId, n: s.ownerName, c: s.charId }));
 
-  const applySlotsSync = (incoming: SlotSync[]): void => {
-    if (!Array.isArray(incoming) || incoming.length !== 6) return;
+  const computeLobbySig = (incoming: SlotSync[], gm: GameMode, rdy: Set<string>): string => {
+    const rdySorted = Array.from(rdy).sort().join(',');
+    const slotSig = incoming.map((s) => `${s.i}:${s.t}:${s.k}:${s.o ?? ''}:${s.n}:${s.c}`).join('|');
+    return `${gm}#${net.currentHostId}#${rdySorted}#${slotSig}`;
+  };
+
+  const applySlotsSync = (incoming: SlotSync[], gm: GameMode, rdy: Set<string>): boolean => {
+    if (!Array.isArray(incoming) || incoming.length !== 6) return false;
+    const sig = computeLobbySig(incoming, gm, rdy);
+    if (sig === lastLobbySig) return false;
+    lastLobbySig = sig;
     slots = incoming.map((s) => ({
       index: s.i,
       team: s.t,
@@ -173,7 +184,11 @@ function createApp(): void {
       charId: s.c,
     }));
     remotes.peers.forEach((_, peerId) => remotes.setTeam(peerId, getPlayerTeam(peerId)));
-    renderSlotsUI();
+    // Never destroy/rebuild the lobby DOM while the player is actively playing!
+    if (phase !== 'playing' && phase !== 'countdown') {
+      renderSlotsUI();
+    }
+    return true;
   };
 
   const broadcastHostSnapshot = (): void => {
@@ -989,6 +1004,8 @@ function createApp(): void {
         readyPeers.clear();
         knownPeerNames.clear();
         localReady = false;
+        lastLobbySig = '';
+        lastActionSig = '';
         slots = createDefaultSlots(LOCAL_FALLBACK_ID, nickname, selectedCharId);
         match.returnToLobby();
       } else if (status === 'connecting') {
@@ -1072,34 +1089,48 @@ function createApp(): void {
     },
     onMatchSync: (_senderPeerId, data) => {
       if (isAuthoritativeHost()) return;
-      gameMode = data.gm ?? 'team';
+      const nextMode = data.gm ?? 'team';
+      const nextReady = new Set(data.rdy ?? []);
+      gameMode = nextMode;
       match.timeLeft = data.tl;
       match.countdownLeft = data.cd;
-      readyPeers = new Set(data.rdy ?? []);
-      applySlotsSync(data.sl);
+      readyPeers = nextReady;
+
+      const lobbyChanged = applySlotsSync(data.sl, nextMode, nextReady);
       match.applySyncPayload(data.sc, getLocalId());
       if (data.ph === 'playing') {
-        bots.applyNetworkBots(data.bots, 0.05);
+        bots.syncNetworkTargets(data.bots);
       }
 
       // Enforce room-wide phase sync so members NEVER enter the map before Host starts!
+      let phaseChanged = false;
       if (data.ph === 'lobby' && (phase === 'countdown' || phase === 'playing' || phase === 'result')) {
         match.returnToLobby();
         bots.clear();
         setPhase('title');
+        phaseChanged = true;
       } else if (data.ph === 'countdown' && phase !== 'countdown') {
         match.phase = 'countdown';
         respawnPlayerAt(getSpawnForTeam(getLocalTeam()));
         setPhase('countdown');
+        phaseChanged = true;
       } else if (data.ph === 'playing' && phase !== 'playing' && phase !== 'paused') {
         match.phase = 'playing';
         respawnPlayerAt(getSpawnForTeam(getLocalTeam()));
         setPhase('playing');
         if (!controller.isTouchMode()) controller.requestDesktopPointerLock();
+        phaseChanged = true;
       } else if (data.ph === 'result' && phase === 'playing') {
         showResultScreen();
+        phaseChanged = true;
       }
-      syncPrimaryActionButton();
+
+      // Only touch title/button DOM when phase, host, room, or ready state actually changed!
+      const actionSig = `${phase}#${net.status}#${net.roomId}#${isAuthoritativeHost()}#${localReady}`;
+      if (phaseChanged || lobbyChanged || actionSig !== lastActionSig) {
+        lastActionSig = actionSig;
+        if (phase !== 'playing') syncPrimaryActionButton();
+      }
     },
     onRematch: () => {
       match.returnToLobby();
@@ -1279,7 +1310,9 @@ function createApp(): void {
     settingsGrid.classList.toggle('hidden', next === 'result');
     keycaps.classList.toggle('hidden', next === 'result');
 
-    if (phase === 'paused') {
+    if (phase === 'title') {
+      renderSlotsUI();
+    } else if (phase === 'paused') {
       isFiring = false;
       showScoreboard = false;
       coffeeRoll = 0;
@@ -1390,10 +1423,10 @@ function createApp(): void {
 
     remotes.update(dt);
 
-    // Host periodically broadcasts room state in ALL phases (lobby / countdown / playing / result)!
+    // Host periodically broadcasts room state in ALL phases (10Hz in gameplay for smooth bots!).
     if (net.isOnline() && isAuthoritativeHost()) {
       hostSyncTimer += dt;
-      const interval = match.phase === 'playing' ? 0.25 : 0.6;
+      const interval = match.phase === 'playing' ? 0.1 : 0.6;
       if (hostSyncTimer >= interval) {
         hostSyncTimer = 0;
         broadcastHostSnapshot();
@@ -1487,6 +1520,8 @@ function createApp(): void {
               : getPlayerTeam(bot.lastAttackerId);
           emitStructuredKill(bot.lastAttackerId, bot.lastAttackerName, attackerTeam, bot.id, bot.name, bot.team, 0, true);
         });
+      } else {
+        bots.updateNetworkInterpolation(dt);
       }
 
       hud.update(dt, {

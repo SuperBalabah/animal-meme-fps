@@ -37,6 +37,14 @@ export interface BotEntity {
   lastAttackerId: string;
   lastAttackerName: string;
   yaw: number;
+  netTargetPos?: THREE.Vector3;
+  netTargetYaw?: number;
+  netHasSnap?: boolean;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  const diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * t;
 }
 
 const WAYPOINTS = [
@@ -406,8 +414,8 @@ export class BotManager {
     }));
   }
 
-  /** Mirrors Host's bots smoothly on non-host multiplayer clients. */
-  public applyNetworkBots(list: BotSync[], dt: number): void {
+  /** Stores Host's latest bot snapshots without snapping so rendering can interpolate at 60Hz+. */
+  public syncNetworkTargets(list: BotSync[]): void {
     const keepIds = new Set(list.map((b) => b.id));
     for (let i = this.bots.length - 1; i >= 0; i--) {
       const bot = this.bots[i];
@@ -423,9 +431,9 @@ export class BotManager {
       }
     }
 
-    const smooth = Math.min(1, dt * 12);
     for (const s of list) {
       let bot = this.bots.find((b) => b.id === s.id);
+      const isNew = !bot;
       if (!bot) {
         const spawn = new THREE.Vector3(s.p[0], s.p[1], s.p[2]);
         const body = createPlayerBody(spawn);
@@ -468,39 +476,71 @@ export class BotManager {
           lastAttackerId: '',
           lastAttackerName: '',
           yaw: s.y,
+          netTargetPos: spawn.clone(),
+          netTargetYaw: s.y,
+          netHasSnap: true,
         };
         this.bots.push(bot);
       }
 
+      if (!bot.netTargetPos) bot.netTargetPos = bot.body.pos.clone();
+      const prevAlive = bot.alive;
+      bot.netTargetPos.set(s.p[0], s.p[1], s.p[2]);
+      bot.netTargetYaw = s.y;
+      bot.hp = s.hp;
+      bot.alive = s.al;
+      bot.rig.root.visible = bot.alive;
+      bot.rig.updateHealthBar(bot.hp, bot.maxHp);
+
+      // Snap immediately on spawn, respawn, or large teleport (>12m) so bots never glide across walls.
+      const distSq = bot.body.pos.distanceToSquared(bot.netTargetPos);
+      if (isNew || !bot.netHasSnap || (!prevAlive && bot.alive) || distSq > 144) {
+        bot.body.pos.copy(bot.netTargetPos);
+        bot.yaw = s.y;
+        bot.rig.root.position.copy(bot.body.pos);
+        bot.rig.root.rotation.y = bot.yaw;
+        bot.netHasSnap = true;
+      }
+    }
+  }
+
+  /** Smoothly interpolates mirrored network bots every animation frame (frame-rate independent). */
+  public updateNetworkInterpolation(dt: number): void {
+    const safeDt = Math.max(dt, 0.001);
+    const alpha = 1 - Math.exp(-12 * safeDt);
+    for (const bot of this.bots) {
       if (bot.flashTimer > 0) {
-        bot.flashTimer -= dt;
+        bot.flashTimer -= safeDt;
         if (bot.flashTimer <= 0) {
           bot.rig.setFlash(false);
           bot.glbVisual?.setFlash(false);
         }
       }
-
-      const prevX = bot.body.pos.x;
-      const prevZ = bot.body.pos.z;
-      bot.body.pos.x += (s.p[0] - bot.body.pos.x) * smooth;
-      bot.body.pos.y += (s.p[1] - bot.body.pos.y) * smooth;
-      bot.body.pos.z += (s.p[2] - bot.body.pos.z) * smooth;
-      bot.yaw = s.y;
-      bot.hp = s.hp;
-      bot.alive = s.al;
-      bot.rig.root.visible = bot.alive;
-      bot.rig.root.position.copy(bot.body.pos);
-      bot.rig.root.rotation.y = bot.yaw;
-      bot.rig.updateHealthBar(bot.hp, bot.maxHp);
-
-      const moveSpd = Math.hypot(bot.body.pos.x - prevX, bot.body.pos.z - prevZ) / Math.max(dt, 0.001);
-      if (bot.glbVisual) {
-        bot.glbVisual.playClip(moveSpd > 0.8 ? 'run' : 'idle');
-        bot.glbVisual.update(dt);
-      } else {
-        bot.rig.animate(dt, moveSpd, bot.phaseSeed);
+      if (!bot.alive) continue;
+      if (bot.netTargetPos) {
+        const prevX = bot.body.pos.x;
+        const prevZ = bot.body.pos.z;
+        bot.body.pos.lerp(bot.netTargetPos, alpha);
+        if (bot.netTargetYaw !== undefined) {
+          bot.yaw = lerpAngle(bot.yaw, bot.netTargetYaw, alpha);
+        }
+        bot.rig.root.position.copy(bot.body.pos);
+        bot.rig.root.rotation.y = bot.yaw;
+        const moveSpd = Math.hypot(bot.body.pos.x - prevX, bot.body.pos.z - prevZ) / safeDt;
+        if (bot.glbVisual) {
+          bot.glbVisual.playClip(moveSpd > 0.8 ? 'run' : 'idle');
+          bot.glbVisual.update(safeDt);
+        } else {
+          bot.rig.animate(safeDt, moveSpd, bot.phaseSeed);
+        }
       }
     }
+  }
+
+  /** Backwards-compatible wrapper that updates targets and runs one interpolation step. */
+  public applyNetworkBots(list: BotSync[], dt: number): void {
+    this.syncNetworkTargets(list);
+    this.updateNetworkInterpolation(dt);
   }
 
   public clear(): void {
